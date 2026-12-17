@@ -1,0 +1,12 @@
+# Optional offline V2 feature extraction, in addition to requirements-train.txt
+faster-whisper==1.2.1
+ctranslate2==4.9.0
+transformers==4.57.1
+safetensors==0.6.2
+torchvision==0.22.0
+opencv-python-headless==4.11.0.86
+python_speech_features==0.6
+scipy==1.16.3
+av==16.0.1
+tokenizers==0.22.2
+huggingface-hub==0.36.2

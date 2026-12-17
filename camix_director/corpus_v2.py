@@ -14,9 +14,16 @@ CORPUS_FORMAT = 'camix_feature_corpus_v2'
 
 def feature_space(header):
     identity = header['identity']
-    return dict(encoder_kind=identity['encoder_kind'], weights_sha256=identity['weights_sha256'],
+    result = dict(encoder_kind=identity['encoder_kind'], weights_sha256=identity['weights_sha256'],
                 preprocessing=identity['preprocessing'], code=identity['code'], environment=identity['environment'],
                 feature_dim=header['feature_dim'], image_size=header['image_size'])
+    if 'perception' in identity:
+        result['perception'] = identity['perception']
+    if 'shared_mix' in identity:
+        if 'perception' in identity:
+            raise ValueError('Mixed speaker layouts')
+        result['shared_mix'] = identity['shared_mix']
+    return result
 
 
 def feature_space_id(header):
@@ -90,8 +97,10 @@ def load_corpus(root, value, allow_synthetic=False, require_review=True, verify_
                     source_splits[sha] = split
                     source_owners[sha] = event_id
         if verify_chunks:
-            for _ in iter_features(root, header['cache_id']):
-                pass
+            for _, arrays in iter_features(root, header['cache_id']):
+                if 'shared_mix' in space:
+                    from .shared_mix_v2 import validate_shared
+                    validate_shared(arrays,arrays['times'][:,None]+m['clock']['delay_s'])
         events.append(FeatureEvent(index, header, path.relative_to(Path(root).resolve()).as_posix()))
     return events
 

@@ -18,6 +18,7 @@ from .corpus_v2 import corpus_identity, feature_space, load_corpus, provenance
 from .data_v2 import EventFeatureSequences
 from .losses_v2 import DEFAULT_WEIGHTS, distillation_loss, policy_losses
 from .memory_v2 import detach_state
+from .decision_v2 import switch_summary
 from .model_v2 import CHECKPOINT_FORMAT, MODEL_FAMILY, FeatureDirector, PolicyConfig
 from .policy_io_v2 import load_policy
 from .policy_runtime_v2 import CausalSignals, tensor_targets, tensors_for_step
@@ -27,7 +28,7 @@ from .training_state import Telemetry, TrainingCancelled, capture_rng, restore_r
 
 
 def training_code():
-    names = ('train_v2.py', 'model_v2.py', 'memory_v2.py', 'losses_v2.py', 'data_v2.py', 'corpus_v2.py',
+    names = ('train_v2.py', 'shared_mix_v2.py', 'shared_asd_v2.py', 'light_asd_v2.py', 'decision_v2.py', 'perception_schema_v2.py', 'model_v2.py', 'memory_v2.py', 'losses_v2.py', 'data_v2.py', 'corpus_v2.py',
              'policy_io_v2.py', 'policy_runtime_v2.py', 'features_v2.py', 'preference_v2.py',
              'contracts_v2.py','annotations_v2.py','prepare_v2.py','model.py')
     return {name: digest_file(Path(__file__).with_name(name)) for name in names if Path(__file__).with_name(name).exists()}
@@ -48,7 +49,7 @@ def metric_loss(metrics, weights=DEFAULT_WEIGHTS):
 
 
 def event_pass(root, model, event, device='cpu', optimizer=None, teacher=None, distill_weight=.5,
-               stop_file=None, callback=None, ablation='full', max_updates=None):
+               stop_file=None, callback=None, ablation='full', max_updates=None, cut_weight=1.):
     state = model.initial_state(device=device)
     signals = CausalSignals()
     teacher_state = teacher.initial_state(device=device) if teacher is not None else None
@@ -69,7 +70,7 @@ def event_pass(root, model, event, device='cpu', optimizer=None, teacher=None, d
             if not all(torch.isfinite(v).all() for v in outputs):
                 raise ValueError('Non-finite V2 policy output')
             targets = tensor_targets(sample['targets'], step, model.config, device)
-            loss, details = policy_losses(outputs, observed, targets)
+            loss, details = policy_losses(outputs, observed, targets, cut_weight=cut_weight if optimizer is not None else 1.)
             merge_metrics(metrics, details)
             if teacher is not None:
                 ti, _ = tensors_for_step(sample['observations'], step, teacher.config, device, teacher_signals, event.manifest['clock'])
@@ -111,7 +112,7 @@ def aggregate_events(rows):
     values = [sum(v)/len(v) for v in groups.values() if v]
     return dict(macro_event_loss=sum(values)/len(values) if values else None,
                 action_accuracy=total.get('correct', 0)/total['action_count'] if total.get('action_count') else None,
-                action_count=total.get('action_count', 0), independent_events=len(groups), totals=total)
+                action_count=total.get('action_count', 0), independent_events=len(groups), switch_metrics=switch_summary(total), totals=total)
 
 
 def _check_parent_validation(parent, validation):
@@ -160,9 +161,19 @@ def train(root, corpus, output, config=None, epochs=10, lr=.0003, seed=42, devic
             _,resume_preview=load_policy(resume_checkpoint)
             config=PolicyConfig(**resume_preview['config'])
         else:
-            config = PolicyConfig(**parent_payload['config']) if parent_payload else PolicyConfig(visual_dim=space['feature_dim'])
+            config = PolicyConfig(**parent_payload['config']) if parent_payload else PolicyConfig(visual_dim=space['feature_dim'],perception='perception' in space,shared_mix='shared_mix' in space)
     elif isinstance(config, dict):
-        config = PolicyConfig(**config)
+        config = PolicyConfig(**{'perception':'perception' in space,'shared_mix':'shared_mix' in space, **config})
+    if config.shared_mix != ('shared_mix' in space):
+        raise ValueError('Policy shared speaker layout incompatible with corpus')
+    if config.aligned_mics:
+        for event in training+validation:
+            cameras=event.manifest['cameras']
+            tracks={c['audio_sha256'] for c in cameras}
+            if None in tracks or len(tracks)!=len(cameras):
+                raise ValueError('Aligned microphone training requires a distinct track for each camera')
+    if config.perception != ('perception' in space):
+        raise ValueError('Policy perception groups incompatible with corpus')
     if config.visual_dim != space['feature_dim'] or any(len(e.manifest['cameras']) > config.max_cameras for e in training+validation):
         raise ValueError('Policy config does not fit corpus feature dimensions/camera count')
     if parent_payload and (parent_payload['config'] != config.to_dict() or parent_payload['feature_space_id'] != space_id):
@@ -177,6 +188,17 @@ def train(root, corpus, output, config=None, epochs=10, lr=.0003, seed=42, devic
         for part in (training, validation):
             if not any(any(s['targets']['action_annotated'].any() for s in EventFeatureSequences(root, e.index, e.cache_id)) for e in part):
                 raise ValueError('No legal action supervision; labels/availability/cut-window context need review')
+    cut_weight = 1.
+    if mode != 'preference':
+        positives = negatives = 0
+        for e in training:
+            for sample in EventFeatureSequences(root, e.index, e.cache_id):
+                targets = sample['targets']
+                valid = targets['switch_mask'].astype(bool)
+                positives += int((valid & (targets['switch_target'] > .5)).sum())
+                negatives += int((valid & (targets['switch_target'] <= .5)).sum())
+        if positives:
+            cut_weight = min(10., max(1., (negatives / positives)**.5))
     output = Path(output)
     if output.exists() and any(output.iterdir()):
         raise ValueError('Choose an empty V2 training output; never overwrite a run')
@@ -187,7 +209,7 @@ def train(root, corpus, output, config=None, epochs=10, lr=.0003, seed=42, devic
         model.load_state_dict(parent_payload['model_state'], strict=True)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=.0001)
     settings = dict(epochs=epochs, lr=lr, seed=seed, device=device, patience=patience, mode=mode,
-                    allow_synthetic=allow_synthetic, beta=beta, distill_weight=distill_weight,
+                    allow_synthetic=allow_synthetic, cut_weight=cut_weight, beta=beta, distill_weight=distill_weight,
                     teacher_sha256=digest_file(Path(teacher_checkpoint)) if teacher_checkpoint else None)
     code = training_code();identity = corpus_identity(training+validation)
     snapshot=output/'source_snapshot/camix_director';snapshot.mkdir(parents=True,exist_ok=True)
@@ -262,7 +284,7 @@ def train(root, corpus, output, config=None, epochs=10, lr=.0003, seed=42, devic
                     with torch.enable_grad():
                         metrics, updates = event_pass(root, model, event, device, optimizer,
                                                       teacher if mode == 'distill' else None, distill_weight,
-                                                      stop_file, callback, max_updates=max_updates-total_updates if max_updates else None)
+                                                      stop_file, callback, cut_weight=cut_weight, max_updates=max_updates-total_updates if max_updates else None)
                     total_updates += updates;train_rows.append((event, metrics))
                 train_summary = aggregate_events(train_rows)
             model.eval()

@@ -2,11 +2,12 @@
 import torch
 from torch.nn import functional as F
 from .model_v2 import action_log_probs
+from .decision_v2 import choose_action
 
 DEFAULT_WEIGHTS = dict(action=1., switch=.2, intent=.1, visibility=.1)
 
 
-def policy_losses(outputs, observations, targets, weights=None):
+def policy_losses(outputs, observations, targets, weights=None, cut_weight=1.):
     weights = DEFAULT_WEIGHTS if weights is None else weights
     switch, camera, intent, visibility = outputs[:4]
     logp, legal = action_log_probs(switch, camera, observations['video_mask'], observations['current_program'])
@@ -25,14 +26,21 @@ def policy_losses(outputs, observations, targets, weights=None):
             total = (values*mask).sum()
             loss = loss + weights[name]*total/count
             metrics[name] = dict(sum=float(total.detach()), count=count)
-    add('action', action_values, rows)
+    positive = targets['switch_mask'].bool() & (targets['switch_target'] > .5)
+    multiplier = torch.where(positive, cut_weight, 1.)
+    add('action', action_values * multiplier, rows)
     binary = F.binary_cross_entropy_with_logits(switch[:, 0], targets['switch_target'], reduction='none')
-    add('switch', binary, targets['switch_mask'].bool())
+    add('switch', binary * multiplier, targets['switch_mask'].bool())
     intent_loss = -(targets['intent_distribution']*F.log_softmax(intent, -1)).sum(1)
     add('intent', intent_loss, targets['intent_mask'].bool())
     visibility_loss = F.binary_cross_entropy_with_logits(visibility, targets['visibility_target'], reduction='none')
     add('visibility', visibility_loss, targets['visibility_mask'])
-    choice = logp.argmax(1)
+    choice = choose_action(switch, camera, observations['video_mask'], observations['current_program'])
+    scored = rows & targets['switch_mask'].bool() & (current & (observations['video_mask'] > .5)).any(1)
+    for name, mask in [('tp',positive & (choice>0)), ('fn',positive & (choice==0)),
+                       ('fp',~positive & (choice>0)), ('tn',~positive & (choice==0))]:
+        metrics['cut_'+name] = int((scored & mask).sum().detach())
+    choice = choice.clamp_min(0)
     metrics['correct'] = int((good.gather(1, choice[:, None])[:, 0] & rows).sum().detach())
     metrics['action_count'] = int(rows.sum().detach())
     return loss if any(k in metrics for k in DEFAULT_WEIGHTS) else None, metrics

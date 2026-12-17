@@ -70,7 +70,7 @@ def test_evaluation_uses_independent_events_ablations_and_matched_replays(stage)
     report=evaluate(root,cp,corpus,root/'runs/v2/evaluation',allow_synthetic=True,min_hold_s=1.)
     assert report['independent'] and report['original_events']==1
     assert report['event_bootstrap_95_interval'] is None and len(report['teacher_context'])==4
-    assert {r['policy'] for r in report['closed_loop']}=={'learned','hold_valid','audio_rms'}
+    assert {r['policy'] for r in report['closed_loop']}=={'learned','hold_valid','audio_rms','audio_ema'}
     assert all(not r['execute_allowed'] and r['report_sha256'] for r in report['closed_loop'])
     with pytest.raises(ValueError,match='used'):evaluate(root,cp,corpus,root/'runs/v2/seen',split='train',allow_synthetic=True)
 
@@ -161,3 +161,34 @@ def test_policy_and_quality_checkpoints_are_not_interchangeable(stage):
     if not (root/'runs/v2/quality/quality-best.pt').exists():train_quality(root,corpus,root/'runs/v2/quality',epochs=1,allow_synthetic=True)
     with pytest.raises(ValueError,match='quality'):load_quality(cp)
     with pytest.raises(ValueError,match='policy'):load_policy(root/'runs/v2/quality/quality-best.pt')
+
+
+def test_freshness_guard_operator_and_signal_recovery(stage):
+    cp,p,_,_=packet_fixture(stage)
+    actor = StreamingDirector(cp)
+    assert actor.step(p,operator_override=True)['selected_camera'] is None
+    stale = actor.step(dict(p,event_time_s=10.))
+    assert stale['selected_camera'] is None and 'stale_video' in stale['media_faults']['cam_a']
+    p['visual'][1][0] += .1  # A genuinely refreshed image
+    p['event_time_s'] = 11.
+    p['video_available_s'][1] = p['video_end_s'][1] = 11.
+    recovered = actor.step(p,backup_camera='cam_b')
+    assert recovered['selected_camera']=='cam_b' and recovered['reason']=='signal_fallback'
+    p['event_time_s'] = 16.
+    p['video_available_s'][1] = p['video_end_s'][1] = 16.
+    assert actor.step(p)['selected_camera'] is None
+    p['event_time_s'] = 16.5
+    p['visual'][1][0] += 1.
+    assert actor.step(p)['selected_camera']=='cam_b'
+
+
+def test_switch_is_invariant_to_duplicated_alternatives():
+    from camix_director.decision_v2 import choose_action, switch_summary
+    for n in [2,3,4,8]:
+        video = torch.ones(2,n)
+        current = torch.zeros_like(video)
+        current[:,0] = 1
+        result = choose_action(torch.tensor([[.1],[-.1]]),torch.zeros_like(video),video,current)
+        assert result.tolist()==[2,0]
+    assert switch_summary({'cut_fn':2,'cut_tn':10})['recall']==0
+    assert switch_summary({})['recall'] is None

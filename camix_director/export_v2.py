@@ -9,6 +9,7 @@ from .model_v2 import INPUT_NAMES,OUTPUT_NAMES,OBS_NAMES
 from .memory_v2 import initial_state
 from .policy_io_v2 import checkpoint_hash,load_policy
 from .runtime import atomic_json
+from .decision_v2 import DECISION_VERSION
 
 
 def example_inputs(config,seed=1):
@@ -16,6 +17,21 @@ def example_inputs(config,seed=1):
     observed=[torch.randn(1,n,d,generator=g),torch.rand(1,n,generator=g)*.3,torch.ones(1,n),torch.ones(1,n),
               torch.rand(1,n,generator=g)*5,torch.rand(1,n,generator=g)*5,torch.nn.functional.one_hot(torch.tensor([seed%n]),n).float(),
               torch.ones(1,1)*(seed%13+.1),torch.zeros(1,1),torch.ones(1,1)*(seed%9+.2),torch.zeros(1,1),torch.rand(1,3,generator=g)*2-1]
+    if config.shared_mix:
+        from .shared_asd_v2 import WIDTH
+        observed[1][:] = observed[1][0,0].item()
+        observed[4] *= .05
+        observed[5].fill_(.1)
+        tracks = observed[0][...,-WIDTH:]
+        tracks[...,4] = .9
+        tracks[...,5] = torch.randint(0,2,(1,n),generator=g).float()
+        tracks *= tracks[...,5:].clone()
+    if config.perception:
+        from .perception_schema_v2 import GROUPS, EXTRA_DIM, slices
+        for key,sl,i in slices(d-EXTRA_DIM):
+            mask = torch.randint(0,2,(1,n),generator=g).float()
+            observed[0][...,i]=mask
+            observed[0][...,sl]*=mask.unsqueeze(-1)
     return tuple(observed)+initial_state(config)
 
 
@@ -29,7 +45,9 @@ def export_policy(checkpoint,output,coreml=False,parity_steps=12):
     with torch.no_grad():traced=torch.jit.trace(model,examples,check_trace=True)
     traced.save(str(output/'FeatureDirectorStep.pt'))
     signature=dict(format='camix_feature_policy_signature_v2',config=model.config.to_dict(),feature_space=payload['feature_space'],
-                   feature_space_id=payload['feature_space_id'],clock_profiles=payload['clock_profiles'],
+                   feature_space_id=payload['feature_space_id'],clock_profiles=payload['clock_profiles'],decision_version=DECISION_VERSION,
+                   external_guards='Filter stale sources before inference. Decide switch separately from destination. Never execute TAKE.'
+                   + (' Require shared PCM validation and speaker_supported guard (except signal recovery).' if model.config.shared_mix else ''),
                    inputs={name:list(t.shape) for name,t in zip(INPUT_NAMES,examples)},outputs=list(OUTPUT_NAMES),
                    input_type='encoded features; NOT raw RGB/PCM',requires_external_encoder_and_causal_adapter=True,
                    probability_calibrated=False,production_approved=False,execute_allowed=False)
@@ -51,7 +69,12 @@ def export_policy(checkpoint,output,coreml=False,parity_steps=12):
         for step in range(parity_steps):
             values=list(example_inputs(model.config,step+50))
             values[8].fill_(float(step%3==1));values[10].fill_(float(step%4==0))
-            if step%5==1:values[3][:,-1]=0;values[1][:,-1]=0
+            if step%5==1:
+                if model.config.shared_mix:
+                    from .shared_asd_v2 import WIDTH
+                    values[3].zero_();values[1].zero_();values[0][...,-WIDTH:].zero_()
+                else:
+                    values[3][:,-1]=0;values[1][:,-1]=0
             if step%5==2:values[2][:,-1]=0;values[0][:,-1]=0
             if step%5==3:values[2].zero_();values[3].zero_();values[0].zero_();values[1].zero_()
             values[4]=torch.where(values[2]>.5,values[4],torch.full_like(values[4],30))
@@ -70,7 +93,7 @@ def export_policy(checkpoint,output,coreml=False,parity_steps=12):
             records.append(row)
         passed=maximum_script<=.002 and (not coreml or maximum_core<=.002)
         report=dict(format='camix_policy_export_v2',checkpoint_sha256=checkpoint_hash(checkpoint),feature_space_id=payload['feature_space_id'],
-                    torchscript_parity_passed=maximum_script<=.002,torchscript_max_absolute_difference=maximum_script,
+                    decision_version=DECISION_VERSION,torchscript_parity_passed=maximum_script<=.002,torchscript_max_absolute_difference=maximum_script,
                     coreml_requested=coreml,coreml_parity_passed=maximum_core<=.002 if coreml else None,
                     coreml_max_absolute_difference=maximum_core if coreml else None,parity_passed=passed,steps=records,tolerance=.002,
                     qualification=payload['qualification'],production_approved=False,execute_allowed=False,

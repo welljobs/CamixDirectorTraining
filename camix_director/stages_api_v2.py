@@ -1,10 +1,10 @@
 """Authenticated stage catalogue and strict background job arguments. No shell strings."""
 from pathlib import Path
-from .contracts_v2 import boolean,integer,load_json,number
+from .contracts_v2 import boolean,integer,load_json,number,sha256
 from .runtime import atomic_json
 from .v2 import artifact_path
 
-STAGE_COMMANDS=('corpus','train','evaluate','replay','quality-train','quality-evaluate','correct','export','packets','shadow','gate','smoke')
+STAGE_COMMANDS=('enrich','corpus','train','evaluate','replay','activity-train','aesthetic-train','quality-train','quality-evaluate','correct','export','packets','shadow','gate','smoke')
 
 
 def catalogue(root):
@@ -12,15 +12,21 @@ def catalogue(root):
     for path in sorted(base.rglob('feature-report.json'))[-200:]:
         try:
             report=load_json(path);index_path=artifact_path(root,report['index']);index=load_json(index_path);m=index['document']['manifest']
-            members.append(dict(index=index_path.relative_to(root).as_posix(),cache_id=report['cache_id'],
+            if any(r['cache_id']==report['cache_id'] for r in members):continue
+            enhanced=report.get('perception') is True
+            shared=report.get('shared_mix') is True
+            kind='公共混音' if shared else '多模态 '+report['language'] if enhanced else '基础'
+            members.append(dict(index=index_path.relative_to(root).as_posix(),cache_id=report['cache_id'],perception=enhanced,shared_mix=shared,
                 original_event_id=m['original_event_id'],split=m['split'],source=m['source'],
                 eligible=index['config']['purpose']=='training' and index['document']['review'] is not None,
-                feature_dim=report['feature_dim'],label=f"{m['original_event_id']} · {m['split']} · {m['source']}"))
+                feature_dim=report['feature_dim'],label=f"{m['original_event_id']} · {m['split']} · {m['source']} · {kind} {report['feature_dim']} · {report['cache_id'][:8]}"))
         except (KeyError,ValueError,OSError) as error:warnings.append(path.name+': '+str(error))
     def paths(pattern):return [p.relative_to(root).as_posix() for p in sorted(base.rglob(pattern))[-200:]]
     return dict(stage='P2-P5 executable research paths; no professional approval',policy_implementation_available=True,
                 production_approved=False,members=members,warnings=warnings,
-                corpora=paths('corpus.json'),training_reports=paths('training-report.json'),quality_reports=paths('quality-training-report.json'),
+                aesthetics=paths('aesthetic.pt'),aesthetic_reports=paths('aesthetic-training.json'),
+                activities=paths('activity.pt'),activity_reports=paths('activity-training.json'),
+                validations=paths('validation-report.json'),features=paths('feature-report.json'),corpora=paths('corpus.json'),training_reports=paths('training-report.json'),quality_reports=paths('quality-training-report.json'),
                 gates=paths('gate-report.json'),smokes=paths('stages-smoke-report.json'),packet_reports=paths('packets-report.json'),policies=paths('best.pt'),resume_checkpoints=paths('last.pt'),
                 qualities=paths('quality-best.pt'),evaluations=paths('evaluation.json'),replays=paths('replay-report.json'),
                 exports=paths('export-report.json'),shadows=paths('shadow-report.json'),quality_evaluations=paths('quality-test.json'),
@@ -41,7 +47,44 @@ def make_job(manager,payload,jobdir):
         value=payload.get(field,False);boolean(value,field)
         if value:args.append('--'+field.replace('_','-'))
         return value
-    if command=='corpus':
+    if command in ('evaluate','replay','shadow'):
+        flag('confirm_aligned_mics')
+    if 'rhythm' in payload and command not in ('replay','shadow'):
+        raise ValueError('Rhythm is only available for replay and shadow')
+    if command in ('replay','shadow','packets'):
+        requested=flag('scene_guard')
+        if flag('rhythm') and not requested:
+            raise ValueError('Rhythm requires scene protection')
+        if requested and payload.get('scene_confirmed') is not True:
+            raise ValueError('Confirm local scene processing and approved camera roles for this run')
+        if 'safe_wide' in payload or 'cover_cameras' in payload:
+            if not requested or command=='packets':
+                raise ValueError('Camera roles require guarded replay or shadow')
+            from .scene_guard_v2 import ScenePlan
+            plan=ScenePlan(payload.get('safe_wide'),payload.get('cover_cameras',[]))
+            if plan.safe_wide is not None:
+                args.append('--safe-wide='+plan.safe_wide)
+            args.extend('--cover-camera='+c for c in plan.covers)
+    if 'aesthetic_checkpoint' in payload or ('confirm_aesthetic' in payload and command!='aesthetic-train'):
+        if command!='replay' or not flag('confirm_aesthetic'):
+            raise ValueError('Confirm local aesthetic analysis for this replay only')
+        add_path('aesthetic_checkpoint')
+    if 'activity_checkpoint' in payload or 'activity_cameras' in payload:
+        if (command!='replay' or payload.get('rhythm') is not True or payload.get('activity_confirmed') is not True
+                or payload.get('min_probability',0.)!=0.):
+            raise ValueError('Confirm alternate activity replay and camera permissions with rhythm and zero probability threshold')
+        from .activity_v2 import check_cameras
+        add_path('activity_checkpoint')
+        args.extend('--activity-camera='+c for c in check_cameras(payload.get('activity_cameras')))
+    if command=='enrich':
+        if payload.get('processing_confirmed') is not True:
+            raise ValueError('Confirm local speech and face processing before enrichment')
+        add_path('index')
+        flag('shared_mix')
+        language=payload.get('language','auto')
+        if language not in ('auto','en','zh'):raise ValueError('Invalid transcription language')
+        args+=['--cache-id',sha256(payload.get('cache_id')),'--language',language,'--output',str(out/'feature-report.json')]
+    elif command=='corpus':
         entries=payload.get('entries')
         if not isinstance(entries,list) or not 1<=len(entries)<=1000:raise ValueError('Select 1..1000 reviewed index/cache pairs')
         selection=jobdir/'members.json';atomic_json(selection,entries);args+=['--entries',str(selection),'--output',str(out/'corpus.json')];flag('allow_synthetic')
@@ -71,6 +114,13 @@ def make_job(manager,payload,jobdir):
         add_path('checkpoint');add_path('index');args+=['--cache-id',str(payload.get('cache_id','')),'--output',str(out),
             '--min-hold-s',str(number(payload.get('min_hold_s',2.),'min hold',0,60)),
             '--min-probability',str(number(payload.get('min_probability',0.),'uncalibrated threshold',0,1))]
+    elif command in ('activity-train','aesthetic-train'):
+        branch=command.removesuffix('-train')
+        if not flag('confirm_'+branch):
+            raise ValueError('Confirm local '+branch+' processing')
+        add_path('corpus')
+        args+=['--output',str(out),'--epochs',str(integer(payload.get('epochs',80),'epochs',1,1000))]
+        flag('allow_synthetic')
     elif command=='quality-train':
         add_path('corpus');args+=['--output',str(out),'--epochs',str(integer(payload.get('epochs',5),'epochs',1,1000)),'--lr',str(number(payload.get('lr',.001),'lr',1e-7,.1))];flag('allow_synthetic')
     elif command=='quality-evaluate':

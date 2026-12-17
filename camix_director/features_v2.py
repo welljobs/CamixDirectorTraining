@@ -16,6 +16,7 @@ from .annotations_v2 import bind_media
 from .contracts_v2 import fingerprint, load_json, sha256
 from .media import audio_samples, video_samples
 from .prepare_v2 import validate_index
+from .perception_schema_v2 import TIME_FIELDS, EXTRA_DIM, GROUPS, validate_perception
 from .runtime import atomic_json, file_lock
 from .storage import digest_file
 
@@ -99,6 +100,9 @@ def cache_header(root, cache_id):
     payload = {k: v for k, v in header.items() if k != 'content_sha256'}
     if fingerprint(payload) != header.get('content_sha256'):
         raise ValueError('Feature cache manifest changed')
+    if 'perception' in header['identity']:
+        if digest_file(directory/'perception.jsonl') != header.get('records_sha256'):
+            raise ValueError('Perception sidecar changed')
     expected = math.ceil(header['ticks'] / header['chunk_steps'])
     if len(header['chunks']) != expected:
         raise ValueError('Missing feature chunk')
@@ -113,6 +117,8 @@ def cache_header(root, cache_id):
 def iter_features(root, cache_id, tick_start=0, tick_end=None):
     header = cache_header(root, cache_id)
     directory = _cache_directory(root, cache_id)
+    spec = header['identity'].get('perception')
+    fields = ARRAY_FIELDS + TIME_FIELDS if spec else ARRAY_FIELDS
     n, d = len(header['camera_ids']), header['feature_dim']
     if not isinstance(tick_start, int) or isinstance(tick_start, bool) or tick_start < 0:
         raise ValueError('Invalid feature range')
@@ -130,11 +136,11 @@ def iter_features(root, cache_id, tick_start=0, tick_end=None):
             if sum(i.file_size for i in archive.infolist()) > 256 * 1024**2:
                 raise ValueError('Excessive expanded feature chunk')
         with np.load(path, allow_pickle=False) as source:
-            if set(source.files) != set(ARRAY_FIELDS):
+            if set(source.files) != set(fields):
                 raise ValueError('Feature fields changed; labels must not be in observations')
-            arrays = {key: source[key] for key in ARRAY_FIELDS}
+            arrays = {key: source[key] for key in fields}
         count = row['tick_end'] - row['tick_start']
-        shapes = {key: (count, n) for key in ARRAY_FIELDS}
+        shapes = {key: (count, n) for key in fields}
         shapes.update(times=(count,), visual=(count, n, d))
         if any(a.dtype.hasobject or a.shape != shapes[key] or not np.isfinite(a).all() for key, a in arrays.items()):
             raise ValueError('Invalid finite feature arrays')
@@ -154,7 +160,19 @@ def iter_features(root, cache_id, tick_start=0, tick_end=None):
             raise ValueError('Missing modalities must have zero features')
         if np.any(arrays['audio_rms'] < 0) or np.any(arrays['audio_rms'] > 1.0001):
             raise ValueError('Invalid raw PCM RMS range')
+        if spec:
+            validate_perception(arrays, spec, cutoff)
         yield row, arrays
+
+
+def encoder_identity(encoder_kind, weights_sha256):
+    identity = dict(encoder_kind=encoder_kind, weights_sha256=weights_sha256,
+                    preprocessing='letterbox_rgb_uint8_past_frame_v1; audio_rms_16k_past_250ms',
+                    code={p: digest_file(Path(__file__).with_name(p)) for p in ('features_v2.py', 'contracts_v2.py', 'prepare_v2.py', 'media.py', 'model.py', 'config.py', 'train.py')},
+                    environment={name: importlib.metadata.version(name) for name in ('torch', 'numpy', 'av')})
+    if encoder_kind == 'mobilenet_v3_small':
+        identity['environment']['torchvision'] = importlib.metadata.version('torchvision')
+    return identity
 
 
 def extract(root, index, encoder_kind, weights, weights_sha256, stop_file=None):
@@ -164,12 +182,7 @@ def extract(root, index, encoder_kind, weights, weights_sha256, stop_file=None):
     bind_media(root, m, verify=True)
     weight_path = local_weights(root, weights, weights_sha256)
     identity = dict(index_sha256=index['index_sha256'], media_identity=index['media_identity'],
-                    encoder_kind=encoder_kind, weights_sha256=weights_sha256,
-                    preprocessing='letterbox_rgb_uint8_past_frame_v1; audio_rms_16k_past_250ms',
-                    code={p: digest_file(Path(__file__).with_name(p)) for p in ('features_v2.py', 'contracts_v2.py', 'prepare_v2.py', 'media.py', 'model.py', 'config.py', 'train.py')},
-                    environment={name: importlib.metadata.version(name) for name in ('torch', 'numpy', 'av')})
-    if encoder_kind == 'mobilenet_v3_small':
-        identity['environment']['torchvision'] = importlib.metadata.version('torchvision')
+                    **encoder_identity(encoder_kind, weights_sha256))
     cache_id = fingerprint(identity)
     directory = _cache_directory(root, cache_id)
     directory.parent.mkdir(parents=True, exist_ok=True)
@@ -247,4 +260,63 @@ def extract(root, index, encoder_kind, weights, weights_sha256, stop_file=None):
         except Exception:
             (directory / 'features.json').unlink(missing_ok=True)
             raise
+        return header
+
+
+def enrich(root, index, base_cache, language='auto', stop_file=None, backend=None):
+    """Build a new cache. All labels remain external. No source or base cache is modified."""
+    from .perception_v2 import Perception, WindowStream, specification, verify_assets
+    from .contracts_v2 import canonical
+    root = Path(root).resolve()
+    validate_index(index)
+    m = index['document']['manifest']
+    bind_media(root,m,verify=True)
+    base = cache_header(root,base_cache)
+    if base['identity']['index_sha256']!=index['index_sha256'] or 'perception' in base['identity']:
+        raise ValueError('Choose a base cache for this exact index')
+    spec = specification(base['feature_dim'],language)
+    identity = dict(base['identity'], perception=spec, base_content_sha256=base['content_sha256'])
+    cache_id = fingerprint(identity)
+    directory = _cache_directory(root,cache_id)
+    with file_lock(directory.parent/(cache_id+'.lock')):
+        if (directory/'features.json').exists():
+            for _ in iter_features(root,cache_id):
+                pass
+            return cache_header(root,cache_id)
+        if backend is None:
+            torch.set_num_threads(3)
+            backend = Perception(root,language)
+        elif backend.language!=language or backend.root!=root:
+            raise ValueError('Incompatible perception engine')
+        stream = WindowStream(backend,m['cameras'])
+        directory.mkdir(parents=True,exist_ok=True)
+        chunks = []
+        totals = np.zeros(len(GROUPS),np.int64)
+        elapsed = []
+        record_path = directory/'perception.jsonl'
+        with record_path.open('w',encoding='utf-8') as records:
+            def record(row):
+                records.write(canonical(row)+'\n')
+                elapsed.append(row['compute_seconds'])
+            for row,arrays in iter_features(root,base_cache):
+                stream.append(arrays,m['clock']['delay_s'],record,stop_file)
+                validate_perception(arrays,spec,arrays['times'][:,None]+m['clock']['delay_s'])
+                totals += arrays['visual'][...,-len(GROUPS):].sum((0,1)).astype(np.int64)
+                path = directory/row['path']
+                with path.open('wb') as f:
+                    np.savez_compressed(f,**arrays)
+                chunks.append(dict(row,sha256=digest_file(path)))
+                print('Perception',len(chunks),'/',len(base['chunks']),flush=True)
+        bind_media(root,m,verify=True)
+        verify_assets(root)
+        if specification(base['feature_dim'],language)!=spec:
+            raise ValueError('Perception source identity changed')
+        header = dict(base,identity=identity,cache_id=cache_id,chunks=chunks,
+                      feature_dim=base['feature_dim']+EXTRA_DIM,records_sha256=digest_file(record_path),
+                      description='Local multimodal features, offline declared availability, no real-time approval',
+                      group_camera_ticks=dict(zip(GROUPS,totals.tolist())),windows=len(elapsed),
+                      window_compute_p95_s=float(np.percentile(elapsed,95)) if elapsed else None)
+        header.pop('content_sha256')
+        header['content_sha256']=fingerprint(header)
+        atomic_json(directory/'features.json',header)
         return header
