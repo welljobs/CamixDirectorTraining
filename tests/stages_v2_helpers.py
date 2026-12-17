@@ -11,7 +11,7 @@ from camix_director.raw_demo import create
 from v2_helpers import encoder_weights
 
 
-def stage_fixture(root):
+def stage_fixture(root, *, comparison_reason='coverage'):
     root = Path(root);root.mkdir(parents=True, exist_ok=True)
     raw = root/'data/stage_fixture'
     paths = create(raw, seconds=6)
@@ -36,7 +36,7 @@ def stage_fixture(root):
         m['comparisons'] = [dict(id='c1',start_s=1.,end_s=5.,source_identity=media_identity(m),
                                  a=dict(initial_program='cam_a',cuts=[]),
                                  b=dict(initial_program='cam_a',cuts=[dict(time_s=2.,camera_id='cam_b'),dict(time_s=4.,camera_id='cam_a')]),
-                                 label='b',reviewer='automated synthetic fixture NOT human director',reason_tags=['coverage'],notes='fabricated test preference')]
+                                 label='b',reviewer='automated synthetic fixture NOT human director',reason_tags=[comparison_reason],notes='fabricated test preference')]
         p = store.save(p['id'],p['revision'],m)
         p = store.review(p['id'],p['revision'],'automated synthetic fixture NOT human director',True,True)
         out = root/'runs/indexes'/p['id']/'index.json'

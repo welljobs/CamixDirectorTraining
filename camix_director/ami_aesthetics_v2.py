@@ -134,12 +134,16 @@ def review(inputs,features,checkpoint,reference,output):
     totals = Counter()
     controls = Counter()
     audits, examples = [], []
-    for pack,x,_ in read_features(inputs,features):
+    detail_hits = Counter()
+    for pack,x,altered in read_features(inputs,features):
         if pack['split']!='validation':
             continue
         if set(pack['media_hashes']) & set(p['training_media']):
             raise ValueError('Validation video seen in training')
         stem = pack['stem']
+        # Same pairs, strict wins only. A simple cue can exploit synthetic distortions.
+        for j,kind in enumerate(EFFECTS):
+            detail_hits[kind] += int((x[:,:,FRAME.index('detail')]>altered[:,:,j,TECH.index('detail')]).sum())
         scores = x@coef[:len(FRAME)]
         for start in IDS:
             audit = ShotAudit(coef)
@@ -186,6 +190,10 @@ def review(inputs,features,checkpoint,reference,output):
     report = dict(format='camix_ami_aesthetic_diagnostic_v2',qualification=WEAK,
                   timeline_sha256=prior['timeline_sha256'],checkpoint_sha256=digest_file(checkpoint),
                   technical_validation=training['validation'],measurement_start_s=1.,totals=dict(totals),
+                  detail_only=dict(correct=sum(detail_hits.values()),ranked=training['validation']['ranked'],
+                                   correct_by_reason=dict(detail_hits)),
+                  diagnostic_sha256=digest_file(Path(__file__)),
+                  audit_sha256=digest_file(Path(__file__).with_name('aesthetic_audit_v2.py')),
                   control=dict(controls),shots=save('shot-audit.csv',audits),
                   a_start=save('A-start-audit.csv',a),control_examples=save('control.csv',examples),
                   production_approved=False,execute_allowed=False,policy_input=False,professional_evidence=False,

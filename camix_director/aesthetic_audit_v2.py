@@ -135,10 +135,16 @@ class ShotAudit:
 
 
 class ReplayAudit:
-    def __init__(self,root,path):
+    def __init__(self,root,path,manifest):
         self.path = Path(path)
         self.sha = digest_file(self.path)
         coef,self.info = load_head(path)
+        if self.info['qualification']=='synthetic_smoke_only' and manifest['source']!='synthetic':
+            raise ValueError('Synthetic aesthetic model cannot score real footage')
+        seen = set(self.info['training_media'])
+        self.overlap = any(c['video_sha256'] in seen for c in manifest['cameras'])
+        if self.overlap and manifest['split']!='train':
+            raise ValueError('Aesthetic training video in validation or test')
         self.audit = ShotAudit(coef)
         self.probe = AestheticProbe(root)
 
@@ -147,10 +153,10 @@ class ReplayAudit:
             raise ValueError('Visual ranker changed during replay')
         summary = self.audit.finish(m['duration_s'])
         artifact = save_shots(output/'shot-audit.csv',self.audit.rows)
-        seen = set(self.info['training_media'])
         return dict(**summary,qualification=self.info['qualification'],checkpoint_sha256=self.sha,
+                    audit_sha256=digest_file(Path(__file__)),
                     file=artifact['file'],sha256=artifact['sha256'],
-                    training_media_overlap=any(c['video_sha256'] in seen for c in m['cameras']),
+                    training_media_overlap=self.overlap,
                     review_examples=[{k:r[k] for k in ('event_in_s','camera','review')}
                                      for r in self.audit.rows if r['review']][:10],
                     policy_input=False,professional_evidence=False,production_approved=False,execute_allowed=False)

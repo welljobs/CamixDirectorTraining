@@ -101,7 +101,7 @@ def replay_policy(root, checkpoint, index, cache_id, output, min_hold_s=2., min_
     aesthetic = None
     if aesthetic_checkpoint is not None:
         from .aesthetic_audit_v2 import ReplayAudit
-        aesthetic = ReplayAudit(root,aesthetic_checkpoint)
+        aesthetic = ReplayAudit(root,aesthetic_checkpoint,m)
     output = Path(output);output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         raise ValueError('Policy replay output exists; choose an empty directory')

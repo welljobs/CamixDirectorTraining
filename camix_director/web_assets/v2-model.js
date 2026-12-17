@@ -14,7 +14,9 @@ const protection=()=>({min_hold_s:number('s-hold'),min_probability:number('s-pro
 function config(){const text=$('s-config').value.trim();return text?JSON.parse(text):null;}
 async function refresh(){const [c,legacy]=await Promise.all([api('/api/studio/v2/stages/catalog'),api('/api/studio/v2/status')]);state.catalog=c;options('s-corpus',c.corpora);datalist('s-policies',c.policies);datalist('s-resume-list',c.resume_checkpoints);datalist('s-quality-list',c.qualities);datalist('s-replay-list',c.replays);
 datalist('s-activity-models',c.activities||[]);
-const reports=[...(c.activity_reports||[]),...c.training_reports,...c.validations,...c.features,...c.replays,...c.quality_reports,...c.evaluations,...c.quality_evaluations,...c.exports,...c.shadows,...c.gates,...c.smokes,...c.packet_reports];options('s-report',reports);datalist('s-reports-list',reports);options('s-replay-member',c.members.map((m,i)=>({value:String(i),label:m.label})));datalist('s-encoder-list',legacy.checkpoints);
+datalist('s-aesthetic-models',c.aesthetics||[]);
+$('s-aesthetic-consent').checked=false;$('s-aesthetic-confirm').checked=false;
+const reports=[...(c.aesthetic_reports||[]),...(c.activity_reports||[]),...c.training_reports,...c.validations,...c.features,...c.replays,...c.quality_reports,...c.evaluations,...c.quality_evaluations,...c.exports,...c.shadows,...c.gates,...c.smokes,...c.packet_reports];options('s-report',reports);datalist('s-reports-list',reports);options('s-replay-member',c.members.map((m,i)=>({value:String(i),label:m.label})));datalist('s-encoder-list',legacy.checkpoints);
 const selected=new Set([...$('s-members').querySelectorAll('input:checked')].map(x=>x.dataset.identity));$('s-members').replaceChildren();c.members.forEach((m,i)=>{const label=document.createElement('label');label.className='check';const input=document.createElement('input');input.type='checkbox';input.value=String(i);input.disabled=!m.eligible;input.dataset.identity=m.cache_id;input.checked=m.eligible&&selected.has(m.cache_id);label.append(input,document.createTextNode(m.label+(m.eligible?'':' · 未审核/预览，不能训练')));$('s-members').append(label);});
 if(!$('s-quality-checkpoint').value&&c.qualities.length)$('s-quality-checkpoint').value=c.qualities.at(-1);if(!$('s-encoder-weights').value&&legacy.checkpoints.length)$('s-encoder-weights').value=legacy.checkpoints[0];
 if(!$('s-config').value){const dim=c.members[0]?.feature_dim||32;$('s-config').value=JSON.stringify({visual_dim:dim,perception:!!c.members[0]?.perception,shared_mix:!!c.members[0]?.shared_mix,aligned_mics:false,max_cameras:8,hidden_dim:64,heads:4,layers:2,short_tokens:16,shot_tokens:8,slow_tokens:8,slow_stride_s:5,dropout:0.1},null,2);}if(c.warnings.length)note(c.warnings.join('\n'));}
@@ -23,6 +25,12 @@ async function start(command,payload){
  if(['shadow','replay'].includes(command)&&$('s-rhythm').checked){
    if(!$('s-scene').checked)throw new Error('对话节奏依赖访谈空镜保护，请先启用人体与人脸检查');
    payload.rhythm=true;
+ }
+ if(command==='replay'&&$('s-aesthetic-confirm').checked){
+   payload.aesthetic_checkpoint=$('s-aesthetic-model').value.trim();
+   if(!payload.aesthetic_checkpoint)throw new Error('请选择本次回放的视觉评分权重');
+   payload.confirm_aesthetic=true;
+   $('s-aesthetic-confirm').checked=false;
  }
  if(command==='replay'&&$('s-activity-confirm').checked){
    if(!payload.rhythm||payload.min_probability!==0)throw new Error('备选粗剪需要启用对话节奏，实验概率门槛设为 0');
@@ -57,6 +65,25 @@ function summarize(r){
      '仅离线诊断；疑似离席不等同于确认无人。');
  }
  if(r.event_duration)lines.push('可见事件时长覆盖（加权） '+pct(r.event_duration.weighted_tick_rate)+' · 包含信号丢失和未建议的时点');
+ if(r.aesthetic){
+   const a=r.aesthetic;
+   const labels={manual_gap:'人工接管',missing_sample:'样本缺失',unverified_geometry:'无法比较两侧构图',similar_framing:'构图相近',eye_line_change:'眼线高度变化',scale_change:'景别变化',brightness_change:'亮度变化',check_activity_visibility:'核对演示主体可见性',limited_face_evidence:'人脸证据不足',check_exposure:'核对亮暗区域',check_detail:'核对清晰度',check_face_boundary:'疑似截边或重叠',background_motion:'背景位移',look_room:'检查朝向留白'};
+   lines.push('逐镜复核 · '+a.qualification+' · '+a.flagged_shots+'/'+a.shots+' 段有提示 · '+a.file,
+     '有画面测量 '+a.measured+'/'+a.ticks+' · 人工接管 '+a.manual_ticks+' · 可比构图 '+a.geometry_cuts+'/'+a.observed_cuts+' 个切点（仅相邻采样）',
+     '不改变选镜；人脸不明不等于无人。'+(a.training_media_overlap?'该素材参与过视觉训练。':''));
+   for(const v of a.review_examples)lines.push(v.event_in_s.toFixed(2)+'s '+(v.camera||'—')+' · '+v.review.split('|').map(k=>labels[k]||k).join('、'));
+ }
+ if(r.format==='camix_aesthetic_training_v2'){
+   const v=r.validation;
+   lines.push('视觉分支 · '+r.qualification+' · 验证排序 '+v.correct+'/'+v.ranked+' · 平局 '+v.ties,
+     r.qualification==='weak_technical_only'?'仅合成退化辨别，不是导演偏好。':'仅离线 A/B 研究，不是独立盲评。');
+ }
+ if(r.format==='camix_ami_aesthetic_diagnostic_v2'){
+   const a=r.totals,c=r.control;
+   if(r.detail_only)lines.push('退化对照 · 学习分数 '+r.technical_validation.correct+'/'+r.technical_validation.ranked+' · 仅边缘细节 '+r.detail_only.correct+'/'+r.detail_only.ranked+'，不代表导演偏好');
+   lines.push('逐镜复核 · '+a.shots+' 段 · 可比构图 '+a.geometry_cuts+'/'+a.observed_cuts+' 个切点',
+     '单场开发验证，重复四种起播 · 活动覆盖：受保护策略 '+c.protected_hits+'/'+c.activity_ticks+' · 仅按技术分 '+c.technical_hits+'/'+c.activity_ticks+'（负对照，不用于切镜）');
+ }
  if(r.activity)lines.push('活动备选粗剪 · '+r.activity.qualification+' · 替代切镜 '+(r.activity.counts.alternative_cuts||0)+' 次 · 返回需复核 '+(r.activity.counts.manual_returns||0)+' 次，不代表人物身份已确认');
  if(r.format==='camix_activity_training_v2'){
    const a=r.validation;
@@ -129,11 +156,18 @@ function summarize(r){
 async function show(path){const report=await api('/api/studio/v2/report?path='+encodeURIComponent(path));summarize(report);$('s-result').textContent=JSON.stringify(report,null,2);return report;}
 async function poll(id){await guard(async()=>{const job=await api('/api/job?id='+encodeURIComponent(id));if(state.job!==id)return;$('s-job').textContent=`${job.kind} · ${job.status}\n${job.output_relative||''}`;const p=job.progress;if(p&&p.batches)$('s-progress').value=100*p.batch/p.batches;$('s-logs').textContent=(await api('/api/logs?id='+encodeURIComponent(id))).text;if(!['completed','failed','cancelled','interrupted'].includes(job.status)){setTimeout(()=>poll(id),1200);return;}$('s-stop').disabled=true;await refresh();if(job.status!=='completed')throw new Error(job.error||'任务未完成，请查看日志');note('研究任务完成；请检查输出与证据边界，不代表生产批准。');const out=job.output_relative,kind=job.kind.replace('v2_stage_','');
 if(kind==='enrich'){$('s-activity-confirm').checked=false;$('s-scene-confirm').checked=false;const r=await show(out+'/feature-report.json');$('s-index').value=r.index;$('s-cache').value=r.cache_id;$('s-replay-member').value=String(state.catalog.members.findIndex(m=>m.cache_id===r.cache_id));$('s-consent').checked=false;note('已填入增强缓存。请在第 1 步勾选同一组增强特征。');}
+if(kind==='aesthetic-train'){$('s-aesthetic-model').value=out+'/aesthetic.pt';await show(out+'/aesthetic-training.json');}
 if(kind==='activity-train'){$('s-activity-model').value=out+'/activity.pt';$('s-activity-confirm').checked=false;await show(out+'/activity-training.json');}
 if(kind==='corpus'){$('s-corpus').value=out+'/corpus.json';$('s-activity-consent').checked=false;}if(kind==='train'){$('s-activity-confirm').checked=false;$('s-scene-confirm').checked=false;$('s-checkpoint').value=out+'/best.pt';await show(out+'/training-report.json');}if(kind==='quality-train'){$('s-quality-checkpoint').value=out+'/quality-best.pt';await show(out+'/quality-training-report.json');}if(kind==='quality-evaluate'){$('s-quality-report').value=out+'/quality-test.json';await show(out+'/quality-test.json');}if(kind==='evaluate'){$('s-evaluation').value=out+'/evaluation.json';await show(out+'/evaluation.json');}if(kind==='replay'){$('s-replay-report').value=out+'/replay-report.json';await show(out+'/replay-report.json');}if(kind==='export'){$('s-export-report').value=out+'/export-report.json';await show(out+'/export-report.json');}if(kind==='packets'){$('s-packets-path').value=(await show(out+'/packets-report.json')).path;}if(kind==='shadow'){$('s-shadow-report').value=out+'/shadow-report.json';await show(out+'/shadow-report.json');}if(kind==='gate')await show(out+'/gate-report.json');if(kind==='correct'){await show(out+'/correction.json');note('未审核纠正草稿已建立，请回审片页刷新；不能直接把模型路径当专家标签。');}if(kind==='smoke')await show(out+'/stages-smoke-report.json');});}
 function on(id,fn){$(id).addEventListener('click',()=>guard(fn));}
 for(const id of ['s-index','s-cache','s-wide','s-covers','s-scene','s-rhythm','s-checkpoint','s-replay-member','s-packets-path','s-activity-model','s-activity-cameras','s-probability','s-hold'])$(id).addEventListener('input',()=>{$('s-scene-confirm').checked=false;$('s-activity-confirm').checked=false;});
-$('s-corpus').addEventListener('input',()=>{$('s-activity-consent').checked=false;});
+for(const id of ['s-index','s-cache','s-checkpoint','s-replay-member','s-aesthetic-model','s-activity-model','s-scene','s-rhythm','s-wide','s-covers','s-activity-cameras','s-probability','s-hold'])$(id).addEventListener('input',()=>{$('s-aesthetic-confirm').checked=false;});
+$('s-corpus').addEventListener('input',()=>{$('s-activity-consent').checked=false;$('s-aesthetic-consent').checked=false;});
+on('s-aesthetic-train',()=>{
+ if(!$('s-aesthetic-consent').checked)throw new Error('请确认本批视觉分析权限');
+ $('s-aesthetic-consent').checked=false;
+ return start('aesthetic-train',{...base(),confirm_aesthetic:true});
+});
 on('s-activity-train',()=>{
  if(!$('s-activity-consent').checked)throw new Error('请确认本批活动分析权限');
  $('s-activity-consent').checked=false;
@@ -154,7 +188,7 @@ on('s-create-corpus',()=>{
 });
 on('s-read-config',async()=>{const path=$('s-resume').value.trim()||$('s-parent').value.trim()||$('s-teacher').value.trim()||$('s-checkpoint').value.trim();const r=await api('/api/studio/v2/stages/policy-config?path='+encodeURIComponent(path));$('s-config').value=JSON.stringify(r.config,null,2);if($('s-resume').value.trim()){for(const [id,key] of Object.entries({'s-mode':'mode','s-device':'device','s-epochs':'epochs','s-lr':'lr','s-patience':'patience','s-seed':'seed','s-beta':'beta','s-distill-weight':'distill_weight'}))$(id).value=r.settings[key];}note('已读取原配置。恢复时还需保持数据、代码及教师身份一致；改变计划请微调。');});
 on('s-train',()=>start('train',{...base(),config:config(),mode:$('s-mode').value,device:$('s-device').value,epochs:number('s-epochs'),lr:number('s-lr'),patience:number('s-patience'),seed:number('s-seed'),beta:number('s-beta'),distill_weight:number('s-distill-weight'),init_checkpoint:$('s-parent').value.trim()||null,resume_checkpoint:$('s-resume').value.trim()||null,teacher_checkpoint:$('s-teacher').value.trim()||null}));
-on('s-evaluate',()=>start('evaluate',{...base(),...checkpoint(),split:$('s-split').value,allow_seen:$('s-seen').checked,min_hold_s:number('s-hold')}));on('s-read-member',()=>{$('s-activity-confirm').checked=false;$('s-scene-confirm').checked=false;const m=state.catalog.members[Number($('s-replay-member').value)];if(!m)throw new Error('先选择事件特征');$('s-index').value=m.index;$('s-cache').value=m.cache_id;});on('s-replay',()=>start('replay',{...checkpoint(),...member(),...protection()}));on('s-correct',()=>start('correct',{index:$('s-index').value.trim(),replay_report:$('s-replay-report').value.trim()}));
+on('s-evaluate',()=>start('evaluate',{...base(),...checkpoint(),split:$('s-split').value,allow_seen:$('s-seen').checked,min_hold_s:number('s-hold')}));on('s-read-member',()=>{$('s-aesthetic-confirm').checked=false;$('s-activity-confirm').checked=false;$('s-scene-confirm').checked=false;const m=state.catalog.members[Number($('s-replay-member').value)];if(!m)throw new Error('先选择事件特征');$('s-index').value=m.index;$('s-cache').value=m.cache_id;});on('s-replay',()=>start('replay',{...checkpoint(),...member(),...protection()}));on('s-correct',()=>start('correct',{index:$('s-index').value.trim(),replay_report:$('s-replay-report').value.trim()}));
 on('s-quality-train',()=>start('quality-train',{...base(),epochs:number('s-quality-epochs'),lr:number('s-quality-lr')}));on('s-quality-evaluate',()=>start('quality-evaluate',{...base(),checkpoint:$('s-quality-checkpoint').value.trim()}));on('s-export',()=>start('export',{...checkpoint(),coreml:$('s-coreml').checked,steps:12}));on('s-packets',()=>start('packets',member()));on('s-shadow',()=>start('shadow',{...checkpoint(),...protection(),packets:$('s-packets-path').value.trim()}));
 on('s-gate',()=>start('gate',{...checkpoint(),evaluation:$('s-evaluation').value.trim(),export_report:$('s-export-report').value.trim()||null,shadow_report:$('s-shadow-report').value.trim()||null,quality_evaluation:$('s-quality-report').value.trim()||null}));on('s-show-report',()=>show($('s-report').value));on('s-stop',()=>state.job?api('/api/stop',{id:state.job}):null);
 on('s-weight-hash',async()=>{$('s-encoder-sha').value=(await api('/api/studio/v2/weights?path='+encodeURIComponent($('s-encoder-weights').value))).sha256;});on('s-smoke',()=>start('smoke',{allow_synthetic:$('s-synthetic').checked,weights:$('s-encoder-weights').value.trim(),weights_sha256:$('s-encoder-sha').value.trim(),coreml:$('s-smoke-coreml').checked}));
