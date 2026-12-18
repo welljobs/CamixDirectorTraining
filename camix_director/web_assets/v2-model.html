@@ -22,7 +22,13 @@
 <label class="check"><input type="checkbox" id="s-activity-consent">我已确认本批素材的人体检测与短时动作分析权限（单次）</label>
 <button id="s-activity-train">按已审核事件训练活动分支（80 轮）</button>
 </section>
-<section class="card"><h2>2c · 视觉偏好与镜头连续性</h2>
+<section class="card"><h2>2c · P4 叙事线索与连续性复核</h2>
+<p>只训练审核过的训练/验证事件，目标是“主体 / 动作 / 反应 / 细节”中的单一镜头意图集合；不读取节目输出、机位名称、人物身份或转录文本作为模型输入。语音在本机转为短时、不可逆的内容锚点和话题距离分数，训练与回放均不保存原文。</p>
+<label>本地语音语言<select id="s-narrative-language"><option value="auto">自动</option><option value="zh">中文</option><option value="en">英文</option></select></label>
+<label class="check"><input id="s-narrative-consent" type="checkbox" autocomplete="off">我已确认本批素材的本地语音、人体与短时叙事处理权限（单次）</label>
+<button id="s-narrative-train">训练离线叙事复核分支（50 轮）</button>
+</section>
+<section class="card"><h2>2d · 视觉偏好与镜头连续性</h2>
 <p>仅用训练和验证事件，按审核过的 A/B 学习。理由限技术画质、构图审美或连续性；平局约束等分，不确定和混合叙事理由跳过。每组至少一条明确偏好。与第 4 步整段模型分开保存。</p>
 <label class="check"><input id="s-aesthetic-consent" type="checkbox" autocomplete="off">本次训练已获本地人脸、构图与短时运动分析授权</label>
 <button id="s-aesthetic-train">训练视觉偏好分支（80 轮）</button></section>
@@ -41,6 +47,12 @@
 <label>本次允许切入的活动机位 ID，英文逗号分隔<input id="s-activity-cameras" autocomplete="off"></label>
 <label class="check"><input type="checkbox" id="s-activity-confirm">本次回放允许上述活动机位参与备选粗剪，并已确认本地处理授权（单次）</label>
 <p>需同时开启空镜保护和对话节奏，实验概率门槛为 0。只在稳定持镜、缺少明确发言证据时提出替代镜头。活动机位与应急备机分别授权。结果需人工复核，不影响直播。</p>
+</fieldset>
+<fieldset><legend>可选 · P4 叙事连续性复核（仅回放，后置于活动备选）</legend>
+<label>叙事分支权重 narrative.pt<input id="s-narrative-model" list="s-narrative-models"></label><datalist id="s-narrative-models"></datalist>
+<label>本次允许参与连续性复核的机位 ID，英文逗号分隔<input id="s-narrative-cameras" autocomplete="off"></label>
+<label class="check"><input type="checkbox" id="s-narrative-confirm">本次回放允许本地语音、人体与叙事线索处理，并只输出离线复核</label>
+<p>必须同次启用空镜保护、对话节奏和活动备选，实验概率门槛为 0。它只能把普通低置信度切换延后最多 2 秒，绝不选择新机位、不发出 TAKE；活动选镜、安全保护和人工接管优先。报告只输出锚点类别与分数，不保存转录文本。</p>
 </fieldset>
 <fieldset><legend>可选 · 逐镜审片（仅回放）</legend>
 <label>视觉评分权重 aesthetic.pt<input id="s-aesthetic-model" list="s-aesthetic-models"></label><datalist id="s-aesthetic-models"></datalist>

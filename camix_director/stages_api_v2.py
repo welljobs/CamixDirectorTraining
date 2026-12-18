@@ -4,7 +4,7 @@ from .contracts_v2 import boolean,integer,load_json,number,sha256
 from .runtime import atomic_json
 from .v2 import artifact_path
 
-STAGE_COMMANDS=('enrich','corpus','train','evaluate','replay','activity-train','aesthetic-train','quality-train','quality-evaluate','correct','export','packets','shadow','gate','smoke')
+STAGE_COMMANDS=('enrich','corpus','train','evaluate','replay','activity-train','narrative-train','aesthetic-train','quality-train','quality-evaluate','correct','export','packets','shadow','gate','smoke')
 
 
 def catalogue(root):
@@ -26,6 +26,7 @@ def catalogue(root):
                 production_approved=False,members=members,warnings=warnings,
                 aesthetics=paths('aesthetic.pt'),aesthetic_reports=paths('aesthetic-training.json'),
                 activities=paths('activity.pt'),activity_reports=paths('activity-training.json'),
+                narratives=paths('narrative.pt'),narrative_reports=paths('narrative-training.json'),
                 validations=paths('validation-report.json'),features=paths('feature-report.json'),corpora=paths('corpus.json'),training_reports=paths('training-report.json'),quality_reports=paths('quality-training-report.json'),
                 gates=paths('gate-report.json'),smokes=paths('stages-smoke-report.json'),packet_reports=paths('packets-report.json'),policies=paths('best.pt'),resume_checkpoints=paths('last.pt'),
                 qualities=paths('quality-best.pt'),evaluations=paths('evaluation.json'),replays=paths('replay-report.json'),
@@ -76,6 +77,15 @@ def make_job(manager,payload,jobdir):
         from .activity_v2 import check_cameras
         add_path('activity_checkpoint')
         args.extend('--activity-camera='+c for c in check_cameras(payload.get('activity_cameras')))
+    if 'narrative_checkpoint' in payload or 'narrative_cameras' in payload:
+        if (command!='replay' or payload.get('rhythm') is not True or payload.get('narrative_confirmed') is not True
+                or payload.get('min_probability',0.)!=0. or not payload.get('activity_checkpoint')
+                or not payload.get('activity_cameras')):
+            raise ValueError('Confirm P4 continuity review with P2 activity, rhythm and zero probability threshold')
+        from .activity_v2 import check_cameras
+        add_path('narrative_checkpoint')
+        args.extend('--narrative-camera='+c for c in check_cameras(payload.get('narrative_cameras')))
+        args.append('--confirm-narrative')
     if command=='enrich':
         if payload.get('processing_confirmed') is not True:
             raise ValueError('Confirm local speech and face processing before enrichment')
@@ -114,12 +124,16 @@ def make_job(manager,payload,jobdir):
         add_path('checkpoint');add_path('index');args+=['--cache-id',str(payload.get('cache_id','')),'--output',str(out),
             '--min-hold-s',str(number(payload.get('min_hold_s',2.),'min hold',0,60)),
             '--min-probability',str(number(payload.get('min_probability',0.),'uncalibrated threshold',0,1))]
-    elif command in ('activity-train','aesthetic-train'):
+    elif command in ('activity-train','narrative-train','aesthetic-train'):
         branch=command.removesuffix('-train')
         if not flag('confirm_'+branch):
             raise ValueError('Confirm local '+branch+' processing')
         add_path('corpus')
         args+=['--output',str(out),'--epochs',str(integer(payload.get('epochs',80),'epochs',1,1000))]
+        if command=='narrative-train':
+            language=payload.get('language','auto')
+            if language not in ('auto','en','zh'):raise ValueError('Invalid narrative language')
+            args+=['--language',language]
         flag('allow_synthetic')
     elif command=='quality-train':
         add_path('corpus');args+=['--output',str(out),'--epochs',str(integer(payload.get('epochs',5),'epochs',1,1000)),'--lr',str(number(payload.get('lr',.001),'lr',1e-7,.1))];flag('allow_synthetic')

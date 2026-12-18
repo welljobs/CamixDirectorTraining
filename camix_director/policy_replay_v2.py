@@ -56,7 +56,8 @@ def feature_packet(index, header, arrays, local, current, held, generation):
 
 def replay_policy(root, checkpoint, index, cache_id, output, min_hold_s=2., min_probability=0.,
                   policy='learned', stop_file=None, confirm_aligned_mics=False, *, scene_plan=None, rhythm=False,
-                  activity_checkpoint=None, activity_cameras=None, aesthetic_checkpoint=None):
+                  activity_checkpoint=None, activity_cameras=None, aesthetic_checkpoint=None,
+                  narrative_checkpoint=None, narrative_cameras=None):
     validate_index(index)
     if policy not in ('learned', 'hold_valid', 'audio_rms', 'audio_ema'):
         raise ValueError('Unknown matched-information replay policy')
@@ -80,6 +81,13 @@ def replay_policy(root, checkpoint, index, cache_id, output, min_hold_s=2., min_
         if (activity_checkpoint is None or not activity_cameras or not timing or min_probability!=0.
                 or policy!='learned'):
             raise ValueError('Activity replay needs explicit model, cameras, scene rhythm and zero probability threshold')
+    narrative=None
+    if narrative_checkpoint is not None or narrative_cameras is not None:
+        if (narrative_checkpoint is None or not narrative_cameras or activity_checkpoint is None
+                or not activity_cameras or not timing or min_probability!=0. or policy!='learned'):
+            raise ValueError('Narrative review needs P2 activity, scene rhythm, explicit cameras and zero probability threshold')
+        from .activity_v2 import check_cameras
+        narrative_cameras=check_cameras(narrative_cameras,[c['id'] for c in m['cameras']])
     guarded_actor=scene_spec=scene_counts=None
     if scene_plan is not None:
         from .scene_guard_v2 import GuardedDirector,SceneStats
@@ -98,6 +106,9 @@ def replay_policy(root, checkpoint, index, cache_id, output, min_hold_s=2., min_
             reaction=ReactionProbe(root)
             if activity_checkpoint is not None:
                 activity=ActivityReplay(root,m,activity_checkpoint,activity_cameras,probe.people)
+            if narrative_checkpoint is not None:
+                from .narrative_v2 import NarrativeReplay
+                narrative=NarrativeReplay(root,m,narrative_checkpoint,narrative_cameras,probe.people)
     aesthetic = None
     if aesthetic_checkpoint is not None:
         from .aesthetic_audit_v2 import ReplayAudit
@@ -145,12 +156,18 @@ def replay_policy(root, checkpoint, index, cache_id, output, min_hold_s=2., min_
                     if timing:
                         timing.apply(packet,result,motion[local])
                         if activity:
-                            sample=activity.tracks.step(t,next(blocks))
+                            block=next(blocks)
+                            sample=activity.tracks.step(t,block)
                             activity.review.apply(packet,result,sample)
                             if result['activity_return_review'] is not None:
                                 flag(t,'activity_return_review',input_program,result['activity_return_review'])
                             if result['activity_intervention']:
                                 flag(t,result['reason'],input_program,result['selected_camera'])
+                            if narrative:
+                                narrative.apply(packet,result,narrative.sample(t,block),stop_file)
+                                story=result['narrative']
+                                if story['held']:
+                                    flag(t,'narrative_hold',story['before'],result['selected_camera'])
                         if result['rhythm_review']:
                             flag(t,result['reason'],input_program,result['pre_rhythm_camera'])
                         if result['unsupported_hold']:
@@ -283,6 +300,7 @@ def replay_policy(root, checkpoint, index, cache_id, output, min_hold_s=2., min_
                 absolute_abstentions=absolute_abstentions,action_abstentions=action_abstentions,
                 switch_abstentions=switch_abstentions,
                 activity=activity.report() if activity else None,
+                narrative=narrative.report() if narrative else None,
                 event_duration=coverage.report() if coverage else None,
                 rhythm=timing.report(motion=True) if timing else None,
                 scene_guard=scene_spec,scene_counts=dict(scene_counts.counts) if scene_counts else None,

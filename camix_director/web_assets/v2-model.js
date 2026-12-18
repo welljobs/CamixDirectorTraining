@@ -14,9 +14,10 @@ const protection=()=>({min_hold_s:number('s-hold'),min_probability:number('s-pro
 function config(){const text=$('s-config').value.trim();return text?JSON.parse(text):null;}
 async function refresh(){const [c,legacy]=await Promise.all([api('/api/studio/v2/stages/catalog'),api('/api/studio/v2/status')]);state.catalog=c;options('s-corpus',c.corpora);datalist('s-policies',c.policies);datalist('s-resume-list',c.resume_checkpoints);datalist('s-quality-list',c.qualities);datalist('s-replay-list',c.replays);
 datalist('s-activity-models',c.activities||[]);
+datalist('s-narrative-models',c.narratives||[]);
 datalist('s-aesthetic-models',c.aesthetics||[]);
-$('s-aesthetic-consent').checked=false;$('s-aesthetic-confirm').checked=false;
-const reports=[...(c.aesthetic_reports||[]),...(c.activity_reports||[]),...c.training_reports,...c.validations,...c.features,...c.replays,...c.quality_reports,...c.evaluations,...c.quality_evaluations,...c.exports,...c.shadows,...c.gates,...c.smokes,...c.packet_reports];options('s-report',reports);datalist('s-reports-list',reports);options('s-replay-member',c.members.map((m,i)=>({value:String(i),label:m.label})));datalist('s-encoder-list',legacy.checkpoints);
+$('s-aesthetic-consent').checked=false;$('s-aesthetic-confirm').checked=false;$('s-narrative-consent').checked=false;$('s-narrative-confirm').checked=false;
+const reports=[...(c.aesthetic_reports||[]),...(c.activity_reports||[]),...(c.narrative_reports||[]),...c.training_reports,...c.validations,...c.features,...c.replays,...c.quality_reports,...c.evaluations,...c.quality_evaluations,...c.exports,...c.shadows,...c.gates,...c.smokes,...c.packet_reports];options('s-report',reports);datalist('s-reports-list',reports);options('s-replay-member',c.members.map((m,i)=>({value:String(i),label:m.label})));datalist('s-encoder-list',legacy.checkpoints);
 const selected=new Set([...$('s-members').querySelectorAll('input:checked')].map(x=>x.dataset.identity));$('s-members').replaceChildren();c.members.forEach((m,i)=>{const label=document.createElement('label');label.className='check';const input=document.createElement('input');input.type='checkbox';input.value=String(i);input.disabled=!m.eligible;input.dataset.identity=m.cache_id;input.checked=m.eligible&&selected.has(m.cache_id);label.append(input,document.createTextNode(m.label+(m.eligible?'':' · 未审核/预览，不能训练')));$('s-members').append(label);});
 if(!$('s-quality-checkpoint').value&&c.qualities.length)$('s-quality-checkpoint').value=c.qualities.at(-1);if(!$('s-encoder-weights').value&&legacy.checkpoints.length)$('s-encoder-weights').value=legacy.checkpoints[0];
 if(!$('s-config').value){const dim=c.members[0]?.feature_dim||32;$('s-config').value=JSON.stringify({visual_dim:dim,perception:!!c.members[0]?.perception,shared_mix:!!c.members[0]?.shared_mix,aligned_mics:false,max_cameras:8,hidden_dim:64,heads:4,layers:2,short_tokens:16,shot_tokens:8,slow_tokens:8,slow_stride_s:5,dropout:0.1},null,2);}if(c.warnings.length)note(c.warnings.join('\n'));}
@@ -39,6 +40,14 @@ async function start(command,payload){
    if(!payload.activity_checkpoint||!payload.activity_cameras.length)throw new Error('选择活动分支权重，并填写已授权的活动机位');
    payload.activity_confirmed=true;
    $('s-activity-confirm').checked=false;
+ }
+ if(command==='replay'&&$('s-narrative-confirm').checked){
+   if(!payload.rhythm||payload.min_probability!==0||!payload.activity_checkpoint)throw new Error('P4 连续性复核需要同次启用活动备选、对话节奏，实验概率门槛设为 0');
+   payload.narrative_checkpoint=$('s-narrative-model').value.trim();
+   payload.narrative_cameras=$('s-narrative-cameras').value.split(',').map(x=>x.trim()).filter(Boolean);
+   if(!payload.narrative_checkpoint||!payload.narrative_cameras.length)throw new Error('请选择叙事分支权重，并填写已授权的复核机位');
+   payload.narrative_confirmed=true;
+   $('s-narrative-confirm').checked=false;
  }
  if(['packets','shadow','replay'].includes(command)&&$('s-scene').checked){
    if(!$('s-scene-confirm').checked)throw new Error('请确认本次处理和机位权限');
@@ -85,6 +94,7 @@ function summarize(r){
      '单场开发验证，重复四种起播 · 活动覆盖：受保护策略 '+c.protected_hits+'/'+c.activity_ticks+' · 仅按技术分 '+c.technical_hits+'/'+c.activity_ticks+'（负对照，不用于切镜）');
  }
  if(r.activity)lines.push('活动备选粗剪 · '+r.activity.qualification+' · 替代切镜 '+(r.activity.counts.alternative_cuts||0)+' 次 · 返回需复核 '+(r.activity.counts.manual_returns||0)+' 次，不代表人物身份已确认');
+ if(r.narrative)lines.push('P4 叙事连续性复核 · '+r.narrative.qualification+' · 延迟切换 '+(r.narrative.counts.held_episodes||0)+' 段 / '+(r.narrative.counts.held_ticks||0)+' 个时点 · 话题提示 '+(r.narrative.counts.topic_reviews||0)+' 处','只延后普通低置信度建议；不选择新机位、不执行 TAKE，不能作为专业导演能力证据。');
  if(r.format==='camix_activity_training_v2'){
    const a=r.validation;
    lines.push('活动分支 · '+r.qualification+' · 验证集可见候选居首 '+a.top1_hits+'/'+a.positive_ticks+' · 无活动时误报 '+a.false_alarm_ticks+'/'+a.negative_ticks+'（时点）','不代表专业切镜偏好或跨机位身份识别');
@@ -95,6 +105,14 @@ function summarize(r){
      const name=({rhythm:'对话节奏',second_person:'检测第二人',local_only:'移除跨视角信息',learned:'学习活动镜头'})[k]||k;
      lines.push(name+' · 活动覆盖 '+pct(v.action_rate)+' · 发言人编号命中 '+pct(v.speaker_match)+' · 平均切镜 '+v.mean_cuts+' · 3 秒回切 '+v.mean_rapid_returns);
    }
+ }
+ if(r.format==='camix_narrative_training_v2'){
+   const v=r.validation.full;
+   lines.push('叙事分支 · '+r.qualification+' · 验证联合命中 '+v.joint_hits+'/'+v.ticks+' · 去语音 '+r.validation.no_language.joint_hits+'/'+v.ticks+' · 去历史 '+r.validation.no_history.joint_hits+'/'+v.ticks,'仅离线审核意图研究，不等于叙事导演、转写准确率或独立盲评。');
+ }
+ if(r.format==='camix_ami_narrative_diagnostic_v2'){
+   lines.push('单场 P4 弱监督诊断，四种重复起播，不是独立验收。');
+   for(const [k,v] of Object.entries(r.results))lines.push(k+' · 活动覆盖 '+v.activity_hits+'/'+v.activity_ticks+' · 发言人编号命中 '+pct(v.speaker_match)+' · 相对 P2 基线路径差异 '+v.changes+' · P4 延迟 '+(v.counts.held_episodes||0)+' 段');
  }
  if(r.rhythm&&r.rhythm.counts){
    const c=r.rhythm.counts;
@@ -130,7 +148,7 @@ function summarize(r){
    if(x.switch_metrics)lines.push('  逐时点 '+metrics(x.switch_metrics));
    if(x.reference_cut_timing)lines.push('  与原时间线 ±0.5 秒匹配 F1 '+pct(x.reference_cut_timing.f1)+'（不是专家评分）');
    if(x.policy==='learned'&&x.review_issue_count){
-      const names={activity_review_cut:'备选活动镜头',activity_review_return:'结束活动，返回原机位',activity_return_review:'没有获准且有效的返回镜头，请复核',rhythm_return:'暂缓快速回切',rhythm_pace:'控制镜头长度',rhythm_unconfirmed:'等待新证据',rhythm_overlap:'多人竞争',rhythm_tail:'保留收尾',rhythm_brief:'发言尚短',unsupported_hold:'长镜头缺少发言证据',possible_head_response:'可能的反应镜头',head_motion_only:'头部动作，发言人不确定',scene_safe_wide:'安全全景',scene_approved_cover:'应急近景',scene_target_blocked:'目标未确认有人',scene_recovery_hold:'恢复保护',manual_intervention_scene:'无安全备机，人工介入',unverified_program_face:'主画面缺人脸轨迹',missed_event:'漏掉事件',rapid_return:'快速回切',outside_reviewed_camera_set:'偏离标注',signal_fallback:'信号降级',manual_intervention_no_video:'无有效画面'};
+      const names={activity_review_cut:'备选活动镜头',activity_review_return:'结束活动，返回原机位',activity_return_review:'没有获准且有效的返回镜头，请复核',narrative_hold:'P4 叙事连续性延后',rhythm_return:'暂缓快速回切',rhythm_pace:'控制镜头长度',rhythm_unconfirmed:'等待新证据',rhythm_overlap:'多人竞争',rhythm_tail:'保留收尾',rhythm_brief:'发言尚短',unsupported_hold:'长镜头缺少发言证据',possible_head_response:'可能的反应镜头',head_motion_only:'头部动作，发言人不确定',scene_safe_wide:'安全全景',scene_approved_cover:'应急近景',scene_target_blocked:'目标未确认有人',scene_recovery_hold:'恢复保护',manual_intervention_scene:'无安全备机，人工介入',unverified_program_face:'主画面缺人脸轨迹',missed_event:'漏掉事件',rapid_return:'快速回切',outside_reviewed_camera_set:'偏离标注',signal_fallback:'信号降级',manual_intervention_no_video:'无有效画面'};
       lines.push('  建议复核 '+x.review_issue_count+' 处，前 5 项：'+x.review_issues.slice(0,5).map(i=>i.time_s.toFixed(2)+'s '+(names[i.reason]||i.reason)+(i.after?' → '+i.after:'')).join(' / '));
    }
  }
@@ -157,6 +175,7 @@ async function show(path){const report=await api('/api/studio/v2/report?path='+e
 async function poll(id){await guard(async()=>{const job=await api('/api/job?id='+encodeURIComponent(id));if(state.job!==id)return;$('s-job').textContent=`${job.kind} · ${job.status}\n${job.output_relative||''}`;const p=job.progress;if(p&&p.batches)$('s-progress').value=100*p.batch/p.batches;$('s-logs').textContent=(await api('/api/logs?id='+encodeURIComponent(id))).text;if(!['completed','failed','cancelled','interrupted'].includes(job.status)){setTimeout(()=>poll(id),1200);return;}$('s-stop').disabled=true;await refresh();if(job.status!=='completed')throw new Error(job.error||'任务未完成，请查看日志');note('研究任务完成；请检查输出与证据边界，不代表生产批准。');const out=job.output_relative,kind=job.kind.replace('v2_stage_','');
 if(kind==='enrich'){$('s-activity-confirm').checked=false;$('s-scene-confirm').checked=false;const r=await show(out+'/feature-report.json');$('s-index').value=r.index;$('s-cache').value=r.cache_id;$('s-replay-member').value=String(state.catalog.members.findIndex(m=>m.cache_id===r.cache_id));$('s-consent').checked=false;note('已填入增强缓存。请在第 1 步勾选同一组增强特征。');}
 if(kind==='aesthetic-train'){$('s-aesthetic-model').value=out+'/aesthetic.pt';await show(out+'/aesthetic-training.json');}
+if(kind==='narrative-train'){$('s-narrative-model').value=out+'/narrative.pt';$('s-narrative-confirm').checked=false;await show(out+'/narrative-training.json');}
 if(kind==='activity-train'){$('s-activity-model').value=out+'/activity.pt';$('s-activity-confirm').checked=false;await show(out+'/activity-training.json');}
 if(kind==='corpus'){$('s-corpus').value=out+'/corpus.json';$('s-activity-consent').checked=false;}if(kind==='train'){$('s-activity-confirm').checked=false;$('s-scene-confirm').checked=false;$('s-checkpoint').value=out+'/best.pt';await show(out+'/training-report.json');}if(kind==='quality-train'){$('s-quality-checkpoint').value=out+'/quality-best.pt';await show(out+'/quality-training-report.json');}if(kind==='quality-evaluate'){$('s-quality-report').value=out+'/quality-test.json';await show(out+'/quality-test.json');}if(kind==='evaluate'){$('s-evaluation').value=out+'/evaluation.json';await show(out+'/evaluation.json');}if(kind==='replay'){$('s-replay-report').value=out+'/replay-report.json';await show(out+'/replay-report.json');}if(kind==='export'){$('s-export-report').value=out+'/export-report.json';await show(out+'/export-report.json');}if(kind==='packets'){$('s-packets-path').value=(await show(out+'/packets-report.json')).path;}if(kind==='shadow'){$('s-shadow-report').value=out+'/shadow-report.json';await show(out+'/shadow-report.json');}if(kind==='gate')await show(out+'/gate-report.json');if(kind==='correct'){await show(out+'/correction.json');note('未审核纠正草稿已建立，请回审片页刷新；不能直接把模型路径当专家标签。');}if(kind==='smoke')await show(out+'/stages-smoke-report.json');});}
 function on(id,fn){$(id).addEventListener('click',()=>guard(fn));}
@@ -173,6 +192,11 @@ on('s-activity-train',()=>{
  $('s-activity-consent').checked=false;
  return start('activity-train',{...base(),confirm_activity:true});
 });
+on('s-narrative-train',()=>{
+ if(!$('s-narrative-consent').checked)throw new Error('请确认本批语音、人体与叙事处理权限');
+ $('s-narrative-consent').checked=false;
+ return start('narrative-train',{...base(),language:$('s-narrative-language').value,confirm_narrative:true});
+});
 $('s-shared').addEventListener('change',()=>{$('s-language').disabled=$('s-shared').checked;$('s-consent').checked=false;});
 on('s-refresh',refresh);on('s-enrich',()=>{
  if(!$('s-consent').checked)throw new Error('请先确认本地语音和人脸处理权限');
@@ -188,7 +212,7 @@ on('s-create-corpus',()=>{
 });
 on('s-read-config',async()=>{const path=$('s-resume').value.trim()||$('s-parent').value.trim()||$('s-teacher').value.trim()||$('s-checkpoint').value.trim();const r=await api('/api/studio/v2/stages/policy-config?path='+encodeURIComponent(path));$('s-config').value=JSON.stringify(r.config,null,2);if($('s-resume').value.trim()){for(const [id,key] of Object.entries({'s-mode':'mode','s-device':'device','s-epochs':'epochs','s-lr':'lr','s-patience':'patience','s-seed':'seed','s-beta':'beta','s-distill-weight':'distill_weight'}))$(id).value=r.settings[key];}note('已读取原配置。恢复时还需保持数据、代码及教师身份一致；改变计划请微调。');});
 on('s-train',()=>start('train',{...base(),config:config(),mode:$('s-mode').value,device:$('s-device').value,epochs:number('s-epochs'),lr:number('s-lr'),patience:number('s-patience'),seed:number('s-seed'),beta:number('s-beta'),distill_weight:number('s-distill-weight'),init_checkpoint:$('s-parent').value.trim()||null,resume_checkpoint:$('s-resume').value.trim()||null,teacher_checkpoint:$('s-teacher').value.trim()||null}));
-on('s-evaluate',()=>start('evaluate',{...base(),...checkpoint(),split:$('s-split').value,allow_seen:$('s-seen').checked,min_hold_s:number('s-hold')}));on('s-read-member',()=>{$('s-aesthetic-confirm').checked=false;$('s-activity-confirm').checked=false;$('s-scene-confirm').checked=false;const m=state.catalog.members[Number($('s-replay-member').value)];if(!m)throw new Error('先选择事件特征');$('s-index').value=m.index;$('s-cache').value=m.cache_id;});on('s-replay',()=>start('replay',{...checkpoint(),...member(),...protection()}));on('s-correct',()=>start('correct',{index:$('s-index').value.trim(),replay_report:$('s-replay-report').value.trim()}));
+on('s-evaluate',()=>start('evaluate',{...base(),...checkpoint(),split:$('s-split').value,allow_seen:$('s-seen').checked,min_hold_s:number('s-hold')}));on('s-read-member',()=>{$('s-aesthetic-confirm').checked=false;$('s-activity-confirm').checked=false;$('s-narrative-confirm').checked=false;$('s-scene-confirm').checked=false;const m=state.catalog.members[Number($('s-replay-member').value)];if(!m)throw new Error('先选择事件特征');$('s-index').value=m.index;$('s-cache').value=m.cache_id;});on('s-replay',()=>start('replay',{...checkpoint(),...member(),...protection()}));on('s-correct',()=>start('correct',{index:$('s-index').value.trim(),replay_report:$('s-replay-report').value.trim()}));
 on('s-quality-train',()=>start('quality-train',{...base(),epochs:number('s-quality-epochs'),lr:number('s-quality-lr')}));on('s-quality-evaluate',()=>start('quality-evaluate',{...base(),checkpoint:$('s-quality-checkpoint').value.trim()}));on('s-export',()=>start('export',{...checkpoint(),coreml:$('s-coreml').checked,steps:12}));on('s-packets',()=>start('packets',member()));on('s-shadow',()=>start('shadow',{...checkpoint(),...protection(),packets:$('s-packets-path').value.trim()}));
 on('s-gate',()=>start('gate',{...checkpoint(),evaluation:$('s-evaluation').value.trim(),export_report:$('s-export-report').value.trim()||null,shadow_report:$('s-shadow-report').value.trim()||null,quality_evaluation:$('s-quality-report').value.trim()||null}));on('s-show-report',()=>show($('s-report').value));on('s-stop',()=>state.job?api('/api/stop',{id:state.job}):null);
 on('s-weight-hash',async()=>{$('s-encoder-sha').value=(await api('/api/studio/v2/weights?path='+encodeURIComponent($('s-encoder-weights').value))).sha256;});on('s-smoke',()=>start('smoke',{allow_synthetic:$('s-synthetic').checked,weights:$('s-encoder-weights').value.trim(),weights_sha256:$('s-encoder-sha').value.trim(),coreml:$('s-smoke-coreml').checked}));

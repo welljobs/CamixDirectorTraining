@@ -150,12 +150,23 @@ def main():
     p.add_argument('--confirm-aesthetic',action='store_true')
     p.add_argument('--activity-checkpoint')
     p.add_argument('--activity-camera',action='append',help='Explicit camera permission for alternative offline activity cut')
+    p.add_argument('--narrative-checkpoint',help='Optional P4 continuity-review head; offline and post-P2 only')
+    p.add_argument('--narrative-camera',action='append',help='Explicit camera permission for P4 continuity review')
+    p.add_argument('--confirm-narrative',action='store_true',help='Confirm local speech/body processing for P4 review')
     p=sub.add_parser('activity-train')
     p.add_argument('--corpus',required=True)
     p.add_argument('--output',required=True)
     p.add_argument('--epochs',type=int,default=80)
     p.add_argument('--allow-synthetic',action='store_true')
     p.add_argument('--confirm-activity',action='store_true',required=True,help='Confirm local body and movement processing')
+    p=sub.add_parser('narrative-train')
+    p.add_argument('--corpus',required=True)
+    p.add_argument('--output',required=True)
+    p.add_argument('--epochs',type=int,default=50)
+    p.add_argument('--language',choices=('auto','en','zh'),default='auto')
+    p.add_argument('--allow-synthetic',action='store_true')
+    p.add_argument('--confirm-narrative',action='store_true',required=True,
+                   help='Confirm local speech, body and short-term narrative processing')
     p=sub.add_parser('aesthetic-train')
     p.add_argument('--corpus',required=True)
     p.add_argument('--output',required=True)
@@ -176,6 +187,9 @@ def main():
     plan=None
     if a.command=='replay' and bool(a.aesthetic_checkpoint)!=a.confirm_aesthetic:
         parser.error('Use --aesthetic-checkpoint with --confirm-aesthetic')
+    if a.command=='replay' and (a.narrative_checkpoint or a.narrative_camera or a.confirm_narrative):
+        if not (a.narrative_checkpoint and a.narrative_camera and a.confirm_narrative):
+            parser.error('Use narrative checkpoint, camera permissions and confirmation together')
     if a.command in ('replay','shadow'):
         if a.scene_guard:
             from .scene_guard_v2 import ScenePlan
@@ -206,13 +220,18 @@ def main():
             result=replay_policy(root,path(a.checkpoint),load_json(path(a.index)),a.cache_id,output(a.output),a.min_hold_s,a.min_probability,stop_file=a.stop_file,confirm_aligned_mics=a.confirm_aligned_mics,scene_plan=plan,rhythm=a.rhythm,
                                  activity_checkpoint=path(a.activity_checkpoint) if a.activity_checkpoint else None,
                                  activity_cameras=a.activity_camera,
-                                 aesthetic_checkpoint=path(a.aesthetic_checkpoint) if a.aesthetic_checkpoint else None)
+                                 aesthetic_checkpoint=path(a.aesthetic_checkpoint) if a.aesthetic_checkpoint else None,
+                                 narrative_checkpoint=path(a.narrative_checkpoint) if a.narrative_checkpoint else None,
+                                 narrative_cameras=a.narrative_camera)
         elif a.command=='aesthetic-train':
             from .aesthetic_model_v2 import train_reviewed
             result=train_reviewed(root,path(a.corpus),output(a.output),a.epochs,a.allow_synthetic,a.stop_file)
         elif a.command=='activity-train':
             from .activity_model_v2 import train_reviewed
             result=train_reviewed(root,path(a.corpus),output(a.output),a.epochs,a.allow_synthetic,a.stop_file)
+        elif a.command=='narrative-train':
+            from .narrative_model_v2 import train_reviewed
+            result=train_reviewed(root,path(a.corpus),output(a.output),a.epochs,a.language,a.allow_synthetic,a.stop_file)
         elif a.command=='quality-train':
             from .quality_v2 import train_quality
             cp,result=train_quality(root,path(a.corpus),output(a.output),a.epochs,a.lr,allow_synthetic=a.allow_synthetic,stop_file=a.stop_file)
