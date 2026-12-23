@@ -41,7 +41,7 @@ D=runs/v2/visual-demo-01
 
 ## AMI 画质压力测试复现
 
-只用本地 AMI Meeting Corpus（AMI Consortium）的原有开发包，见[素材说明](../LICENSES_AND_DATA.md)。需要已有共享混音输入和 P2 备选粗剪时间线，实验不会写回原片或旧权重。故意退化的是内存中的灰度帧，不生成训练视频；同帧原图优于退化图只是实验假设，不是人审偏好。
+只用本地 AMI Meeting Corpus（AMI Consortium）的原有开发包，见[素材说明](../LICENSES_AND_DATA.md)。需要已有共享混音输入和 活动镜头备选粗剪时间线，实验不会写回原片或旧权重。故意退化的是内存中的灰度帧，不生成训练视频；同帧原图优于退化图只是实验假设，不是人审偏好。
 
 ```bash
 P=.venv/bin/python
