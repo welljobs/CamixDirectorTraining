@@ -5,6 +5,8 @@
 
 ## 安装与日常使用
 
+- [第一次训练教程](V2_FIRST_TRAINING.md) 从合成练习到导入真实录制、标注、训练和回放。
+- [平台功能与术语速查](STUDIO_FIELD_GUIDE.md) 按网页入口查参数、权重、专项训练、指标和常见错误。
 - [项目介绍与运行边界](../README.md)
 - [Studio 0.3 完整工作流](../STUDIO_GUIDE.md)
 - [本地网页训练台](../WEB_CONSOLE.md)
