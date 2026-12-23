@@ -132,11 +132,11 @@ def train(root, corpus, output, config=None, epochs=10, lr=.0003, seed=42, devic
     number(lr, 'learning rate', 1e-7, .1);number(beta, 'preference beta', .01, 10);number(distill_weight, 'distill weight', 0, 10)
     if device not in ('cpu', 'mps', 'cuda') or (device == 'mps' and not torch.backends.mps.is_available()) or (device == 'cuda' and not torch.cuda.is_available()):
         raise ValueError('Requested V2 training device is unavailable')
-    if mode not in ('supervised', 'distill', 'preference'):
+    if mode not in ('supervised', 'distill', 'preference', 'director'):
         raise ValueError('Unknown V2 training objective')
     if init_checkpoint and resume_checkpoint:
         raise ValueError('Choose fine-tuning or epoch-boundary resume, not both')
-    if mode in ('distill', 'preference') and not teacher_checkpoint:
+    if mode in ('distill', 'preference', 'director') and not teacher_checkpoint:
         raise ValueError('A causal V2 teacher/reference checkpoint is required')
     events = load_corpus(root, corpus, allow_synthetic)
     training = [e for e in events if e.manifest['split'] == 'train']
@@ -154,7 +154,7 @@ def train(root, corpus, output, config=None, epochs=10, lr=.0003, seed=42, devic
         _check_parent_validation(teacher_payload, validation)
         if teacher_payload['feature_space_id'] != space_id:
             raise ValueError('Teacher/reference feature-space mismatch')
-        if mode == 'preference' and parent_payload is None and not resume_checkpoint:
+        if mode in ('preference', 'director') and parent_payload is None and not resume_checkpoint:
             init_checkpoint = teacher_checkpoint;parent_payload = teacher_payload
     if config is None:
         if resume_checkpoint:
@@ -178,10 +178,17 @@ def train(root, corpus, output, config=None, epochs=10, lr=.0003, seed=42, devic
         raise ValueError('Policy config does not fit corpus feature dimensions/camera count')
     if parent_payload and (parent_payload['config'] != config.to_dict() or parent_payload['feature_space_id'] != space_id):
         raise ValueError('Fine-tuning architecture/feature-space mismatch')
-    if teacher and (teacher.config.max_cameras != config.max_cameras or (mode == 'preference' and teacher.config != config)):
+    if teacher and (teacher.config.max_cameras != config.max_cameras or (mode in ('preference', 'director') and teacher.config != config)):
         raise ValueError('Teacher/reference camera slots or preference architecture mismatch')
-    if mode == 'preference':
-        from .preference_v2 import usable_comparisons
+    if mode in ('preference', 'director'):
+        from .preference_v2 import usable_comparisons, preference_epoch, director_epoch, director_rows
+        preference_pass = director_epoch if mode == 'director' else preference_epoch
+        if mode == 'director':
+            for part in (training, validation):
+                if len({e.manifest['original_event_id'] for e in part}) != len(part):
+                    raise ValueError('Use a single reviewed revision per original event for director training')
+                for event in part:
+                    director_rows(event)
         if not all(any(usable_comparisons(e) for e in part) for part in (training, validation)):
             raise ValueError('Preference learning needs reviewed non-uncertain comparisons in train and validation')
     else:
@@ -189,7 +196,7 @@ def train(root, corpus, output, config=None, epochs=10, lr=.0003, seed=42, devic
             if not any(any(s['targets']['action_annotated'].any() for s in EventFeatureSequences(root, e.index, e.cache_id)) for e in part):
                 raise ValueError('No legal action supervision; labels/availability/cut-window context need review')
     cut_weight = 1.
-    if mode != 'preference':
+    if mode not in ('preference', 'director'):
         positives = negatives = 0
         for e in training:
             for sample in EventFeatureSequences(root, e.index, e.cache_id):
@@ -273,9 +280,8 @@ def train(root, corpus, output, config=None, epochs=10, lr=.0003, seed=42, devic
         for epoch in range(completed, epochs):
             model.train();train_rows=[]
             order = torch.randperm(len(training)).tolist()
-            if mode == 'preference':
-                from .preference_v2 import preference_epoch
-                train_summary = preference_epoch(root, model, teacher, [training[i] for i in order], beta, optimizer, stop_file, progress)
+            if mode in ('preference', 'director'):
+                train_summary = preference_pass(root, model, teacher, [training[i] for i in order], beta, optimizer, stop_file, progress)
             else:
                 for event_no, i in enumerate(order):
                     event = training[i]
@@ -289,9 +295,8 @@ def train(root, corpus, output, config=None, epochs=10, lr=.0003, seed=42, devic
                 train_summary = aggregate_events(train_rows)
             model.eval()
             with torch.no_grad():
-                if mode == 'preference':
-                    from .preference_v2 import preference_epoch
-                    val_summary = preference_epoch(root, model, teacher, validation, beta, None, stop_file, None)
+                if mode in ('preference', 'director'):
+                    val_summary = preference_pass(root, model, teacher, validation, beta, None, stop_file, None)
                 else:
                     rows = [(e, event_pass(root, model, e, device, stop_file=stop_file)[0]) for e in validation]
                     val_summary = aggregate_events(rows)

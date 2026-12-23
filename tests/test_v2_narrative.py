@@ -29,7 +29,8 @@ def packet():
            eligible_video=ids,eligible_audio=ids,scene_states=dict.fromkeys(ids,'occupied'),
            scene_observations={c:dict(frame_s=6.5) for c in ids},scene_intervention=False,
            rhythm_intervention=False,clean_handoff=False,possible_overlap=False,rhythm_leader='B',
-           rhythm_score=1.,positive_support_s=0.,dynamic_hold_s=2.,reaction_cue=None)
+           rhythm_score=1.,positive_support_s=0.,dynamic_hold_s=2.,reaction_cue=None,
+           activity_source='B',activity_return_ready=True)
     body=np.zeros((2,len(FIELDS)),np.float32)
     body[:,3]=.5
     body[:,6]=.6
@@ -87,6 +88,87 @@ def test_p4_can_delay_only_the_remaining_ordinary_p2_suggestion():
     assert not r['narrative']['held']
 
 
+@pytest.mark.parametrize('source,ready',[(None,False),('C',True),('B',False)])
+def test_hold_requires_observed_insert_and_exact_approved_return(source,ready):
+    p,r,sample=packet()
+    r.update(activity_source=source,activity_return_ready=ready)
+    review=NarrativeReview(FixedStory(),[True]*len(ROLES),p['camera_ids'],p['camera_ids'])
+    review.apply(p,r,sample,cue(),6.)
+    assert r['selected_camera']=='B' and r['narrative']['blocked_reason']
+
+
+def test_p4_hold_preserves_p2_return_until_actual_camera_change():
+    from camix_director.activity_v2 import ActivityReview
+    ids=['A','B']
+    p2=ActivityReview(None,ids,ids,'second_person')
+    p4=NarrativeReview(FixedStory(),[True]*len(ROLES),ids,ids)
+    def tick(t,pgm,target,visitor,score=-.1):
+        p,r,sample=packet()
+        p.update(current_program=pgm,event_time_s=t,held_seconds=5.)
+        r.update(decision_time_s=t+.5,selected_camera=target,voice_tail=False,rhythm_score=score,
+                 scene_observations={c:dict(frame_s=t+.5) for c in ids})
+        sample[0][:,3]=[visitor,0.]
+        p2.apply(p,r,sample)
+        p4.apply(p,r,sample,cue(),t)
+        return r
+    for t in (4.5,5.,5.5):
+        r=tick(t,'B','B',.95)
+    assert r['reason']=='activity_review_cut'
+    assert tick(6.,'A','B',.95,1.)['reason']=='narrative_hold'
+    for t in (6.5,7.,7.5,8.):
+        r=tick(t,'A','A',0.)
+    assert r['reason']=='activity_review_return' and r['selected_camera']=='B'
+    assert tick(8.5,'B','B',0.)['activity_source'] is None
+    assert tick(9.,'A','A',0.)['activity_source'] is None
+
+
+def test_high_return_score_cannot_change_a_narrative_decision():
+    calls=[]
+    def predict(state,valid,current):
+        calls.append(current)
+        return dict(remaining_s=.1,within_2s={'return':1.})
+    results=[]
+    for timing in (None,SimpleNamespace(predict=predict)):
+        p,r,sample=packet()
+        review=NarrativeReview(FixedStory(),[True]*len(ROLES),p['camera_ids'],['A'],timing=timing)
+        review.apply(p,r,sample,cue(),6.)
+        if timing:
+            assert r['narrative'].pop('timing')['remaining_s']==.1
+        results.append(r)
+    assert results[0]==results[1] and calls==[0]
+
+
+def test_episode_forecast_is_read_only_with_no_tail_prediction_or_cross_generation_link():
+    def predict(vector,valid,ids,approved):
+        return dict(future_view='B',future_role='subject',future_score=1.)
+    model=SimpleNamespace(info={'horizon_s':2.},predict=predict)
+    story=NarrativeReview(FixedStory(),[True]*len(ROLES),list('AB'),list('AB'),episode=model)
+    p,r,sample=packet()
+    story.apply(p,r,sample,cue(),6.,duration=10.)
+    assert r['narrative']['future_view']=='B' and r['narrative']['future_time_s']==8.5
+    assert r['selected_camera']=='A' and r['reason']=='narrative_hold'
+    assert r['narrative']['show_pending'] and not r['execute_allowed']
+    for i in range(1,4):
+        p,r,sample=packet()
+        p.update(event_time_s=6.+i*.5,current_program='B',generation='g' if i<3 else 'new')
+        r['decision_time_s']=p['event_time_s']+.5
+        r['scene_observations']={c:dict(frame_s=r['decision_time_s']) for c in p['camera_ids']}
+        story.apply(p,r,sample,np.zeros_like(cue()),0.,duration=9.)
+        assert 'future_view' not in r['narrative']
+        assert r['narrative']['show_pending']==(i<3)
+
+
+def test_paired_diagnostic_does_not_hide_a_losing_start_or_duplicate_evidence():
+    from camix_director.ami_narrative_v2 import paired_diagnostic
+    stats=dict(unsafe_cuts=0,manual_ticks=0,mean_rapid_returns=0,vacant_ticks=0)
+    rows=[dict(clip='same',time_s=1.,initial=c,p2=old,actual=new,weak_speaker='A',
+               activity_target='B',held=True,changed=1) for c,old,new in [('A','A','B'),('B','B','A')]]
+    report=paired_diagnostic(rows,dict(stats,unsafe_cuts=1),stats,[],[])
+    assert report['unique_held']==report['unique_changed']==1
+    assert not report['non_regression']
+    assert set(report['regressions'])=={'speaker_delta','activity_delta','unsafe_cuts'}
+
+
 def test_stage_requires_explicit_p2_plus_p4_permission(tmp_path):
     path=tmp_path/'runs/v2/input.json'
     path.parent.mkdir(parents=True)
@@ -99,6 +181,10 @@ def test_stage_requires_explicit_p2_plus_p4_permission(tmp_path):
     args=make_job(manager,payload,tmp_path/'job')['args']
     assert '--narrative-checkpoint' in args and '--narrative-camera=A' in args
     assert args.count('--confirm-narrative')==1
+    args=make_job(manager,dict(payload,timing_checkpoint=str(path)),tmp_path/'job')['args']
+    assert '--timing-checkpoint' in args and args.count('--confirm-narrative')==1
+    args=make_job(manager,dict(payload,episode_checkpoint=str(path)),tmp_path/'job')['args']
+    assert '--episode-checkpoint' in args and args.count('--confirm-narrative')==1
     for update in (dict(narrative_confirmed=False),dict(activity_cameras=[]),dict(rhythm=False),
                    dict(min_probability=.1)):
         with pytest.raises(ValueError):

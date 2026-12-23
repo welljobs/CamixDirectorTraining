@@ -140,6 +140,10 @@ class EventStore:
             if not isinstance(manifest, dict) or manifest.get('source') != current['manifest']['source']:
                 raise ValueError('Source provenance cannot change from synthetic to real')
             m = bind_media(self.root, manifest)
+            origin = current['manifest'].get('trajectory_origin')
+            if origin != m.get('trajectory_origin') or (origin and (
+                    current['manifest']['split'] != m['split'] or current['media_identity'] != media_identity(m))):
+                raise ValueError('Correction origin, split and source media are fixed; re-run the original event to rebind')
             return self._write(directory, identifier, revision + 1, m)
 
     def review(self, identifier, revision, reviewer, alignment_confirmed, labels_confirmed):

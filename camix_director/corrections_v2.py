@@ -14,7 +14,7 @@ from .storage import digest_file
 from .v2 import artifact_path
 
 
-def create_correction(root,index,replay_report):
+def verified_draft(root,index,replay_report):
     validate_index(index)
     path=artifact_path(root,str(replay_report));report=load_json(path)
     if (report.get('format')!='camix_policy_replay_v2' or report.get('policy')!='learned'
@@ -56,6 +56,10 @@ def create_correction(root,index,replay_report):
     draft=deepcopy(m);draft['program_events']=cuts;draft['shot_preferences']=[];draft['comparisons']=[]
     draft['trajectory_origin']=dict(kind='offline_policy',checkpoint_sha256=report['checkpoint_sha256'],replay_sha256=digest_file(path),
                                     source_index_sha256=index['index_sha256'],source_content_sha256=index['document']['content_sha256'])
-    project=EventStore(root).create(draft)
+    return draft
+
+
+def create_correction(root,index,replay_report):
+    project=EventStore(root).create(verified_draft(root,index,replay_report))
     return dict(project=project,warning='Unreviewed simulated policy PGM. Re-watch and add expert corrections; old relative labels/A-B/review were NOT copied. Event facts retained only for re-review.',
                 production_approved=False,execute_allowed=False)

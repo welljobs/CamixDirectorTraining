@@ -134,11 +134,17 @@ def main():
     p=sub.add_parser('corpus');p.add_argument('--entries',required=True);p.add_argument('--output',required=True);p.add_argument('--allow-synthetic',action='store_true')
     p=sub.add_parser('train');p.add_argument('--corpus',required=True);p.add_argument('--output',required=True);p.add_argument('--config')
     p.add_argument('--epochs',type=int,default=10);p.add_argument('--lr',type=float,default=.0003);p.add_argument('--seed',type=int,default=42);p.add_argument('--patience',type=int,default=0)
-    p.add_argument('--device',choices=('cpu','mps','cuda'),default='cpu');p.add_argument('--mode',choices=('supervised','distill','preference'),default='supervised')
+    p.add_argument('--device',choices=('cpu','mps','cuda'),default='cpu');p.add_argument('--mode',choices=('supervised','distill','preference','director'),default='supervised')
     p.add_argument('--init-checkpoint');p.add_argument('--resume-checkpoint');p.add_argument('--teacher-checkpoint');p.add_argument('--beta',type=float,default=.2);p.add_argument('--distill-weight',type=float,default=.5)
     p.add_argument('--allow-synthetic',action='store_true');p.add_argument('--progress-file')
     p=sub.add_parser('evaluate');p.add_argument('--confirm-aligned-mics',action='store_true');p.add_argument('--checkpoint',required=True);p.add_argument('--corpus',required=True);p.add_argument('--output',required=True)
     p.add_argument('--split',choices=('train','validation','test'),default='test');p.add_argument('--allow-synthetic',action='store_true');p.add_argument('--allow-seen',action='store_true');p.add_argument('--min-hold-s',type=float,default=2.)
+    p=sub.add_parser('director-compare')
+    for flag in ('--checkpoint','--teacher-checkpoint','--corpus','--output'):
+        p.add_argument(flag,required=True)
+    p.add_argument('--min-hold-s',type=float,default=2.)
+    p.add_argument('--allow-synthetic',action='store_true')
+    p.add_argument('--confirm-aligned-mics',action='store_true')
     def scene_args(cmd):
         cmd.add_argument('--scene-guard',action='store_true',help='Opt into local scene safety for shared-mix interviews')
         cmd.add_argument('--rhythm',action='store_true',help='Postpone uncertain interview cuts; requires --scene-guard')
@@ -151,22 +157,35 @@ def main():
     p.add_argument('--activity-checkpoint')
     p.add_argument('--activity-camera',action='append',help='Explicit camera permission for alternative offline activity cut')
     p.add_argument('--narrative-checkpoint',help='Optional P4 continuity-review head; offline and post-P2 only')
+    p.add_argument('--timing-checkpoint',help='Optional P4 timing audit; never changes the decision')
+    p.add_argument('--episode-checkpoint',help='Optional P4.3 two-second forecast; offline review only')
+    p.add_argument('--fusion-checkpoint',help='P4.4 offline joint scoring; requires visual and narrative consent')
     p.add_argument('--narrative-camera',action='append',help='Explicit camera permission for P4 continuity review')
     p.add_argument('--confirm-narrative',action='store_true',help='Confirm local speech/body processing for P4 review')
+    p.add_argument('--rehearsal',action='store_true',help='Build and verify a P5 model bundle and interactive local rehearsal')
+    p.add_argument('--encoder-weights',help='Optional matching local base visual weights for the rehearsal package')
+    p.add_argument('--coreml',action='store_true',help='Include Mac CPU Core ML parity in the rehearsal')
     p=sub.add_parser('activity-train')
     p.add_argument('--corpus',required=True)
     p.add_argument('--output',required=True)
     p.add_argument('--epochs',type=int,default=80)
     p.add_argument('--allow-synthetic',action='store_true')
     p.add_argument('--confirm-activity',action='store_true',required=True,help='Confirm local body and movement processing')
-    p=sub.add_parser('narrative-train')
-    p.add_argument('--corpus',required=True)
-    p.add_argument('--output',required=True)
-    p.add_argument('--epochs',type=int,default=50)
-    p.add_argument('--language',choices=('auto','en','zh'),default='auto')
-    p.add_argument('--allow-synthetic',action='store_true')
-    p.add_argument('--confirm-narrative',action='store_true',required=True,
-                   help='Confirm local speech, body and short-term narrative processing')
+    for name in ('narrative-train','timing-train','episode-train','fusion-train'):
+        p=sub.add_parser(name)
+        p.add_argument('--corpus',required=True)
+        p.add_argument('--output',required=True)
+        p.add_argument('--epochs',type=int,default=50)
+        p.add_argument('--language',choices=('auto','en','zh'),default='auto')
+        p.add_argument('--allow-synthetic',action='store_true')
+        p.add_argument('--confirm-narrative',action='store_true',required=True,
+                       help='Confirm local speech, body and narrative context processing')
+        if name=='fusion-train':
+            p.add_argument('--director',action='store_true',help='Integrated offline interview director: scene masks, subject balance, short turns and event calibration')
+            p.add_argument('--confirm-activity',action='store_true',help='Confirm activity training for the integrated director')
+            p.add_argument('--confirm-aesthetic',action='store_true',required=True,help='Confirm local face and picture analysis')
+            p.add_argument('--balance-subject',action='store_true',help='P4.5: train an isolated tracked-subject ranker and a matched P4.4 control')
+            p.add_argument('--calibrate',action='store_true',help='P4.6: cross-fit confidence by original training event, offline only')
     p=sub.add_parser('aesthetic-train')
     p.add_argument('--corpus',required=True)
     p.add_argument('--output',required=True)
@@ -185,9 +204,12 @@ def main():
     p.add_argument('--perception-language',choices=('auto','en','zh'))
     a=parser.parse_args();root=Path(a.workspace).resolve()
     plan=None
-    if a.command=='replay' and bool(a.aesthetic_checkpoint)!=a.confirm_aesthetic:
-        parser.error('Use --aesthetic-checkpoint with --confirm-aesthetic')
-    if a.command=='replay' and (a.narrative_checkpoint or a.narrative_camera or a.confirm_narrative):
+    if a.command=='replay' and (a.coreml or a.encoder_weights) and not a.rehearsal:
+        parser.error('Use --rehearsal with --coreml or --encoder-weights')
+    if a.command=='replay' and bool(a.aesthetic_checkpoint or a.fusion_checkpoint)!=a.confirm_aesthetic:
+        parser.error('Use --aesthetic-checkpoint or --fusion-checkpoint with --confirm-aesthetic')
+    if a.command=='replay' and (a.narrative_checkpoint or a.narrative_camera or a.confirm_narrative
+                                or a.timing_checkpoint or a.episode_checkpoint or a.fusion_checkpoint):
         if not (a.narrative_checkpoint and a.narrative_camera and a.confirm_narrative):
             parser.error('Use narrative checkpoint, camera permissions and confirmation together')
     if a.command in ('replay','shadow'):
@@ -212,26 +234,48 @@ def main():
             cp,result=train(root,path(a.corpus),output(a.output),cfg,a.epochs,a.lr,a.seed,a.device,a.patience,a.allow_synthetic,a.mode,
                             path(a.init_checkpoint) if a.init_checkpoint else None,path(a.resume_checkpoint) if a.resume_checkpoint else None,
                             path(a.teacher_checkpoint) if a.teacher_checkpoint else None,a.beta,a.distill_weight,a.stop_file,a.progress_file)
+        elif a.command=='director-compare':
+            from .quality_compare_v2 import compare
+            result=compare(root,path(a.teacher_checkpoint),path(a.checkpoint),path(a.corpus),output(a.output),
+                           a.min_hold_s,a.allow_synthetic,a.stop_file,a.confirm_aligned_mics)
         elif a.command=='evaluate':
             from .evaluate_v2 import evaluate
             result=evaluate(root,path(a.checkpoint),path(a.corpus),output(a.output),a.split,a.allow_synthetic,a.allow_seen,a.min_hold_s,a.stop_file,a.confirm_aligned_mics)
         elif a.command=='replay':
             from .policy_replay_v2 import replay_policy
-            result=replay_policy(root,path(a.checkpoint),load_json(path(a.index)),a.cache_id,output(a.output),a.min_hold_s,a.min_probability,stop_file=a.stop_file,confirm_aligned_mics=a.confirm_aligned_mics,scene_plan=plan,rhythm=a.rhythm,
+            run,extra=replay_policy,{}
+            if a.rehearsal:
+                from .rehearsal_v2 import rehearse
+                run=rehearse
+                extra=dict(index_path=path(a.index),coreml=a.coreml,encoder=path(a.encoder_weights) if a.encoder_weights else None)
+            result=run(root,path(a.checkpoint),load_json(path(a.index)),a.cache_id,output(a.output),a.min_hold_s,a.min_probability,stop_file=a.stop_file,confirm_aligned_mics=a.confirm_aligned_mics,scene_plan=plan,rhythm=a.rhythm,
                                  activity_checkpoint=path(a.activity_checkpoint) if a.activity_checkpoint else None,
                                  activity_cameras=a.activity_camera,
                                  aesthetic_checkpoint=path(a.aesthetic_checkpoint) if a.aesthetic_checkpoint else None,
                                  narrative_checkpoint=path(a.narrative_checkpoint) if a.narrative_checkpoint else None,
-                                 narrative_cameras=a.narrative_camera)
+                                 narrative_cameras=a.narrative_camera,
+                                 episode_checkpoint=path(a.episode_checkpoint) if a.episode_checkpoint else None,
+                                 fusion_checkpoint=path(a.fusion_checkpoint) if a.fusion_checkpoint else None,
+                                 timing_checkpoint=path(a.timing_checkpoint) if a.timing_checkpoint else None,**extra)
         elif a.command=='aesthetic-train':
             from .aesthetic_model_v2 import train_reviewed
             result=train_reviewed(root,path(a.corpus),output(a.output),a.epochs,a.allow_synthetic,a.stop_file)
         elif a.command=='activity-train':
             from .activity_model_v2 import train_reviewed
             result=train_reviewed(root,path(a.corpus),output(a.output),a.epochs,a.allow_synthetic,a.stop_file)
-        elif a.command=='narrative-train':
-            from .narrative_model_v2 import train_reviewed
-            result=train_reviewed(root,path(a.corpus),output(a.output),a.epochs,a.language,a.allow_synthetic,a.stop_file)
+        elif a.command in ('narrative-train','timing-train','episode-train','fusion-train'):
+            if a.command=='fusion-train':
+                from .fusion_model_v2 import train_reviewed
+                if a.director!=a.confirm_activity:
+                    raise ValueError('Use --director and --confirm-activity together for integrated training')
+            elif a.command=='episode-train':
+                from .episode_model_v2 import train_reviewed
+            elif a.command=='timing-train':
+                from .shot_timing_v2 import train_reviewed
+            else:
+                from .narrative_model_v2 import train_reviewed
+            options=dict(balance_subject=a.balance_subject,calibrate=a.calibrate,director=a.director) if a.command=='fusion-train' else {}
+            result=train_reviewed(root,path(a.corpus),output(a.output),a.epochs,a.language,a.allow_synthetic,a.stop_file,**options)
         elif a.command=='quality-train':
             from .quality_v2 import train_quality
             cp,result=train_quality(root,path(a.corpus),output(a.output),a.epochs,a.lr,allow_synthetic=a.allow_synthetic,stop_file=a.stop_file)

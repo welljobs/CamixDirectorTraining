@@ -59,6 +59,7 @@ class ActivityReview:
         pgm=p['current_program']
         r.update(pre_activity_camera=r['selected_camera'],pre_activity_reason=r['reason'],
                  activity_scores={},activity_candidate=None,activity_link=None,
+                 activity_source=None,activity_return_ready=False,
                  activity_intervention=False,activity_return_review=None,execute_allowed=False,production_approved=False)
         self.counts['ticks']+=1
         if r['selected_camera'] is None or r['reason']=='operator_override':
@@ -83,9 +84,18 @@ class ActivityReview:
                    and (r['rhythm_score'] is None or r['rhythm_score']<0)
                    and p['held_seconds']>3. and p['held_seconds']>=r['dynamic_hold_s'])
         if self.insert is not None:
-            if pgm!=self.insert or r['selected_camera']!=pgm:
+            if pgm!=self.insert:
                 self.insert=self.source=self.gone=None
             else:
+                # Commit departures on PGM feedback, not on a proposal that
+                # may still be deferred downstream. Don't queue absence votes.
+                j=self.ids.index(self.source)
+                r['activity_source']=self.source
+                r['activity_return_ready']=bool(self.source in self.approved and valid[j] and ok[j]
+                        and r['scene_states'][self.source]=='occupied' and p['visual'][j][-1])
+                if r['selected_camera']!=pgm:
+                    self.gone=self.candidate=None
+                    return r
                 # An EMA can remain high after the visitor has left. Confirm departure
                 # on fresh frames and only return to an approved, still visible subject.
                 k=self.ids.index(pgm)
@@ -97,17 +107,15 @@ class ActivityReview:
                         self.gone=(t,frame,frame)
                     else:
                         self.gone=(*self.gone[:2],frame)
-                    j=self.ids.index(self.source)
                     if t-self.gone[0]>=1.5 and frame-self.gone[1]>=1.45:
                         if self.source not in self.approved or t-self.gone[0]>4.:
                             # Do not queue a stale return if the shot becomes available much later.
                             r['activity_return_review']=self.source
                             self.counts['manual_returns']+=1
                             self.insert=self.source=self.gone=self.candidate=None
-                        elif (permitted and valid[j] and ok[j] and r['scene_states'][self.source]=='occupied'
-                              and p['visual'][j][-1]):
+                        elif permitted and r['activity_return_ready']:
                             self._cut(p,r,self.source,'activity_review_return')
-                            self.insert=self.source=self.gone=self.candidate=None
+                            self.gone=self.candidate=None
                 return r
         # Never redirect a rejected top view to an unrelated second-best camera.
         if (top not in self.approved or r['scene_states'].get(top)!='occupied'

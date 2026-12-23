@@ -57,7 +57,8 @@ def feature_packet(index, header, arrays, local, current, held, generation):
 def replay_policy(root, checkpoint, index, cache_id, output, min_hold_s=2., min_probability=0.,
                   policy='learned', stop_file=None, confirm_aligned_mics=False, *, scene_plan=None, rhythm=False,
                   activity_checkpoint=None, activity_cameras=None, aesthetic_checkpoint=None,
-                  narrative_checkpoint=None, narrative_cameras=None):
+                  narrative_checkpoint=None, narrative_cameras=None, timing_checkpoint=None, episode_checkpoint=None,
+                  fusion_checkpoint=None):
     validate_index(index)
     if policy not in ('learned', 'hold_valid', 'audio_rms', 'audio_ema'):
         raise ValueError('Unknown matched-information replay policy')
@@ -81,13 +82,15 @@ def replay_policy(root, checkpoint, index, cache_id, output, min_hold_s=2., min_
         if (activity_checkpoint is None or not activity_cameras or not timing or min_probability!=0.
                 or policy!='learned'):
             raise ValueError('Activity replay needs explicit model, cameras, scene rhythm and zero probability threshold')
-    narrative=None
-    if narrative_checkpoint is not None or narrative_cameras is not None:
+    narrative=trial=None
+    if any(v is not None for v in (narrative_checkpoint,narrative_cameras,timing_checkpoint,episode_checkpoint,fusion_checkpoint)):
         if (narrative_checkpoint is None or not narrative_cameras or activity_checkpoint is None
                 or not activity_cameras or not timing or min_probability!=0. or policy!='learned'):
             raise ValueError('Narrative review needs P2 activity, scene rhythm, explicit cameras and zero probability threshold')
         from .activity_v2 import check_cameras
         narrative_cameras=check_cameras(narrative_cameras,[c['id'] for c in m['cameras']])
+        if fusion_checkpoint is not None and len(set(narrative_cameras)&set(activity_cameras))<2:
+            raise ValueError('Fusion needs at least two cameras approved for both P2 and P4')
     guarded_actor=scene_spec=scene_counts=None
     if scene_plan is not None:
         from .scene_guard_v2 import GuardedDirector,SceneStats
@@ -108,11 +111,22 @@ def replay_policy(root, checkpoint, index, cache_id, output, min_hold_s=2., min_
                 activity=ActivityReplay(root,m,activity_checkpoint,activity_cameras,probe.people)
             if narrative_checkpoint is not None:
                 from .narrative_v2 import NarrativeReplay
-                narrative=NarrativeReplay(root,m,narrative_checkpoint,narrative_cameras,probe.people)
+                narrative=NarrativeReplay(root,m,narrative_checkpoint,narrative_cameras,timing_checkpoint,episode_checkpoint,
+                                          fusion_checkpoint,activity_cameras)
+                if narrative.fusion and narrative.fusion.info['director']:
+                    if narrative.fusion.heads!=dict(activity=activity.spec['checkpoint_sha256'],narrative=narrative.sha):
+                        raise ValueError('Use the activity and narrative weights trained with this director')
+                    if m['split']=='validation' and index['document']['review']:
+                        from .director_trial_v2 import DirectorTrial
+                        trial=DirectorTrial(checkpoint,min_hold_s,scene_plan,m,activity,narrative,header['decision_hz'])
     aesthetic = None
     if aesthetic_checkpoint is not None:
         from .aesthetic_audit_v2 import ReplayAudit
         aesthetic = ReplayAudit(root,aesthetic_checkpoint,m)
+    picture_probe = aesthetic.probe if aesthetic else None
+    if fusion_checkpoint is not None and picture_probe is None:
+        from .aesthetic_probe_v2 import AestheticProbe
+        picture_probe = AestheticProbe(root)
     output = Path(output);output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         raise ValueError('Policy replay output exists; choose an empty directory')
@@ -138,8 +152,8 @@ def replay_policy(root, checkpoint, index, cache_id, output, min_hold_s=2., min_
     trace_path = output/'value-trace.jsonl';partial = output/'value-trace.partial'
     with partial.open('w', encoding='utf-8') as trace:
         for chunk, arrays in iter_features(root, cache_id):
-            if aesthetic:
-                frames=aesthetic.probe.observe(m['cameras'],arrays,m['clock']['delay_s'],stop_file)
+            if picture_probe:
+                frames=picture_probe.observe(m['cameras'],arrays,m['clock']['delay_s'],stop_file)
             if guarded_actor:
                 observations=probe.observe(m['cameras'],arrays,m['clock']['delay_s'],stop_file)
                 if timing:
@@ -151,6 +165,7 @@ def replay_policy(root, checkpoint, index, cache_id, output, min_hold_s=2., min_
                     raise InterruptedError('Policy replay cancelled; no final acceptance report')
                 t=float(time_s);held=t-last_cut;input_program=current
                 packet=feature_packet(index, header, arrays, local, current, held, index['media_identity'])
+                pictures=next(frames) if picture_probe else None
                 if guarded_actor:
                     result=guarded_actor.step(packet,observations[local])
                     if timing:
@@ -164,10 +179,22 @@ def replay_policy(root, checkpoint, index, cache_id, output, min_hold_s=2., min_
                             if result['activity_intervention']:
                                 flag(t,result['reason'],input_program,result['selected_camera'])
                             if narrative:
-                                narrative.apply(packet,result,narrative.sample(t,block),stop_file)
+                                speech=narrative.apply(packet,result,sample,stop_file,pictures)
                                 story=result['narrative']
+                                if trial:
+                                    alternative=trial.step(packet,observations[local],motion[local],sample,speech,pictures)
+                                    story['isolated_trial']=alternative
+                                    trial.compare(result['selected_camera'],alternative['choice'])
                                 if story['held']:
                                     flag(t,'narrative_hold',story['before'],result['selected_camera'])
+                                if story['blocked_reason']:
+                                    flag(t,'narrative_'+story['blocked_reason'],input_program,story['before'])
+                                if story['topic_review']:
+                                    flag(t,'topic_review',input_program,None)
+                                if story.get('episode_event') in ('reply_candidate','detail_candidate'):
+                                    flag(t,story['episode_event'],input_program,None)
+                                if story['reaction_review']:
+                                    flag(t,'reaction_review',input_program,story['reaction_review'])
                         if result['rhythm_review']:
                             flag(t,result['reason'],input_program,result['pre_rhythm_camera'])
                         if result['unsupported_hold']:
@@ -230,6 +257,10 @@ def replay_policy(root, checkpoint, index, cache_id, output, min_hold_s=2., min_
                                 and (r['cut_window_s'] is None or r['cut_window_s'][0]<=t<=r['cut_window_s'][1])
                                 for c in r['acceptable_cameras']}
                     if absolute.intersection(available):
+                        if fusion_checkpoint is not None:
+                            narrative.fusion.comparison.add(chosen,result['narrative']['fusion'],absolute)
+                        if trial:
+                            trial.compare(chosen,alternative['choice'],absolute)
                         absolute_count += 1
                         absolute_correct += chosen in absolute
                         if chosen is None:
@@ -260,7 +291,7 @@ def replay_policy(root, checkpoint, index, cache_id, output, min_hold_s=2., min_
                     current,last_cut=chosen,t
                 trace.write(canonical(result)+'\n')
                 if aesthetic:
-                    aesthetic.audit.add(t,chosen,result['reason'],next(frames).get(chosen))
+                    aesthetic.audit.add(t,chosen,result['reason'],pictures.get(chosen))
     bind_media(root,m,verify=True);partial.replace(trace_path)
     if index['document']['review']:
         for event in m['events']:
@@ -307,6 +338,8 @@ def replay_policy(root, checkpoint, index, cache_id, output, min_hold_s=2., min_
                 variant=dict(initial_program=m['initial_program'],cuts=cuts) if cut_count<=50000 and not unresolved else None,
                 trace_sha256=digest_file(trace_path),production_approved=False,execute_allowed=False,
                 warning='Offline simulated PGM; correlated ticks and coarse coverage are not professional blind assessment or live device latency.')
+    if trial:
+        report['director_trial']=trial.report(rapid_returns,unresolved)
     if aesthetic:
         report['aesthetic']=aesthetic.save(m,output)
     atomic_json(output/'replay-report.json',report)

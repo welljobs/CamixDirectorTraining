@@ -80,7 +80,7 @@ on('apply-json',()=>{requireProject();const m=JSON.parse($('manifest-json').valu
 for(const id of ['event-id','split','duration','clock-mode','clock-delay','style-name','style-pace','style-reaction','style-detail','tags','license-name','license-confirmed'])$(id).addEventListener('input',()=>dirty(true));$('camera-offsets').addEventListener('input',()=>dirty(true));
 on('add-shot',()=>{const m=requireProject().manifest;const start=$('cut-start').value.trim(),end=$('cut-end').value.trim();if(Boolean(start)!==Boolean(end))throw new Error('切点区间两端同时填写或同时留空');m.shot_preferences.push({id:crypto.randomUUID(),start_s:num('shot-start'),end_s:num('shot-end'),acceptable_cameras:checked('acceptable'),cut_window_s:start?[num('cut-start'),num('cut-end')]:null,context_program:$('context-program').value||null,intent:$('intent').value,reason_tags:[]});dirty();renderLabels();});
 on('add-event',()=>{const m=requireProject().manifest;m.events.push({id:crypto.randomUUID(),start_s:num('marker-start'),end_s:num('marker-end'),label:$('event-label').value.trim(),visible_cameras:checked('visible'),importance:num('importance')});dirty();renderLabels();});
-on('add-comparison',()=>{const m=requireProject().manifest;const row=readComparison(crypto.randomUUID());m.comparisons.push(row);dirty();renderLabels();$('comparisons').value=row.id;loadComparison();});on('update-comparison',()=>{const m=requireProject().manifest,row=currentComparison();if(!row)throw new Error('先选择比较');m.comparisons[m.comparisons.indexOf(row)]=readComparison(row.id);dirty();renderLabels();});$('label-list').addEventListener('click',event=>guard(()=>{const button=event.target.closest('[data-delete]');if(!button)return;const m=requireProject().manifest;m[button.dataset.group]=m[button.dataset.group].filter(r=>r.id!==button.dataset.delete);dirty();renderLabels();}));on('comparisons',loadComparison,'change');
+on('add-comparison',()=>{const m=requireProject().manifest;const row=readComparison(crypto.randomUUID());m.comparisons.push(row);dirty();renderLabels();$('comparisons').value=row.id;loadComparison();});on('update-comparison',()=>{const m=requireProject().manifest,row=currentComparison();if(!row)throw new Error('先选择比较');m.comparisons[m.comparisons.indexOf(row)]=readComparison(row.id);dirty();renderLabels();});$('label-list').addEventListener('click',event=>guard(()=>{const button=event.target.closest('[data-delete]');if(!button)return;const m=requireProject().manifest;m[button.dataset.group]=m[button.dataset.group].filter(r=>r.id!==button.dataset.delete);dirty();renderLabels();}));on('comparisons',()=>{pause();loadComparison();if(currentComparison())setTime(currentComparison().start_s);},'change');
 on('review',async()=>{const p=requireProject();if(state.dirty)throw new Error('先保存所有草稿改动，再审核');renderProject(await api('/api/studio/v2/review',{id:p.id,revision:p.revision,reviewer:$('reviewer').value,alignment_confirmed:$('alignment-confirmed').checked,labels_confirmed:$('labels-confirmed').checked}));await refresh();notify('当前内容已绑定本地自声明审核；不是专业级质量认证。');});
 on('time',()=>setTime(num('time')),'change');on('jump-time',()=>setTime(num('time')));on('scrub',()=>setTime(num('scrub')),'input');on('listen-camera',()=>syncMedia(true),'change');on('play',()=>play());on('pause',pause);on('play-comparison',()=>{const row=currentComparison();if(!row)throw new Error('先保存并打开一个比较');setTime(row.start_s);play(row.end_s);});
 on('index',()=>{const p=requireProject();if(state.dirty)throw new Error('先保存草稿');return startJob('index',{id:p.id,revision:p.revision,decision_hz:num('decision-hz'),chunk_steps:num('chunk-steps'),history_s:num('history'),purpose:$('purpose').value,allow_synthetic:$('allow-synthetic').checked});});
@@ -90,5 +90,17 @@ on('features',readFeature,'change');on('read-feature',readFeature);
 on('replay',()=>startJob('replay',{index:$('indexes').value,cache_id:$('cache-id').value.trim(),policy:$('policy').value,min_hold_s:num('min-hold')}));on('show-report',async()=>{$('result').textContent=JSON.stringify(await api('/api/studio/v2/report?path='+encodeURIComponent($('replays').value)),null,2);});on('stop',async()=>{if(state.job)await api('/api/stop',{id:state.job});});
 for(const id of ['variant-a','variant-b'])$(id).addEventListener('loadedmetadata',()=>syncMedia(true));$('listen-audio').addEventListener('loadedmetadata',()=>syncMedia(true));
 window.addEventListener('beforeunload',event=>{if(state.dirty){event.preventDefault();event.returnValue='';}});
-guard(async()=>{const s=await api('/api/state');$('workspace').textContent='工作区：'+s.workspace+' · 不操作真实节目';await refresh();});
+guard(async()=>{
+ const s=await api('/api/state');$('workspace').textContent='工作区：'+s.workspace+' · 不操作真实节目';await refresh();
+ const id=new URLSearchParams(location.search).get('project');
+ if(id&&!state.dirty){
+   const project=await api('/api/studio/v2/project?id='+encodeURIComponent(id));
+   if(state.dirty)return;
+   $('projects').value=project.id;renderProject(project);
+   if(currentComparison()){
+     setTime(currentComparison().start_s);
+     $('comparisons').closest('section').scrollIntoView();
+   }
+ }
+});
 })();

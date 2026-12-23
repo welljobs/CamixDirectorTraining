@@ -13,6 +13,8 @@ class V2Studio:
         self.manager = manager
         self.root = manager.root
         self.store = EventStore(self.root)
+        from .monitor_v2 import Monitor
+        self.monitor = Monitor(self.root)
 
     def get(self, route, query):
         first = lambda name, default='': query.get(name, [default])[0]
@@ -53,6 +55,8 @@ class V2Studio:
     def post(self, route, payload):
         if not isinstance(payload, dict):
             raise ValueError('JSON object required')
+        if route.startswith('/api/studio/v2/monitor/'):
+            return self.monitor.post(route.rsplit('/',1)[-1],payload)
         if route.startswith('/api/studio/v2/stages/'):
             from .stages_api_v2 import STAGE_COMMANDS
             command=route.rsplit('/',1)[-1]

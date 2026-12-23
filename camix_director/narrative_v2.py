@@ -6,6 +6,7 @@ import numpy as np
 import torch
 
 from .decision_v2 import MAX_VIDEO_AGE
+from .episode_v2 import EpisodeMemory
 from .narrative_model_v2 import StoryMemory, ROLES, ablate, load_head
 from .narrative_speech_v2 import HOP, LATENCY, SPEECH, PROMPTS, SpeechClock, SpeechProbe
 from .shared_asd_v2 import WIDTH
@@ -13,18 +14,22 @@ from .storage import digest_file
 
 
 class NarrativeReview:
-    def __init__(self,model,roles,ids,approved,mode='full'):
+    def __init__(self,model,roles,ids,approved,mode='full',*,timing=None,episode=None):
         self.model = model
         self.roles = torch.tensor(roles,dtype=torch.bool)
         self.ids = list(ids)
         self.approved = set(approved)
         self.mode = mode
+        self.timing = timing
+        self.episode = episode
         self.counts = Counter()
         self.reset()
 
     def reset(self):
+        self.evidence = None
         self.last = self.generation = self.program = self.first_block = None
         self.memory = StoryMemory()
+        self.history = EpisodeMemory()
         self.last_frame = {}
         self.last_window = self.last_topic = self.question = self.demonstration = -float('inf')
 
@@ -63,7 +68,8 @@ class NarrativeReview:
         k = int(prob.argmax())
         return self.ids[k//len(ROLES)],ROLES[k%len(ROLES)],float(prob[k])
 
-    def apply(self,p,r,sample,cue,end,lag=0.):
+    def apply(self,p,r,sample,cue,end,lag=0.,duration=None):
+        self.evidence = None  # one tick only, never serialized into the policy packet
         if self.ids!=list(p['camera_ids']):
             raise ValueError('Narrative camera order changed')
         t,now = p['event_time_s'],r['decision_time_s']
@@ -72,6 +78,7 @@ class NarrativeReview:
                 (self.last is not None and not 0<t-self.last<=1.01)):
             self.reset()
         record = dict(before=target,held=False,role=None,view=None,score=None,content=None,
+                      source=r.get('activity_source'),blocked_reason=None,
                       topic_review=False,reaction_review=None,speech_end_s=None)
         r.update(narrative=record,execute_allowed=False,production_approved=False)
         self.counts['ticks'] += 1
@@ -98,6 +105,22 @@ class NarrativeReview:
             if c not in r['eligible_audio']:
                 asd[i] = 0
         state = self.memory.step(t,body,asd,cue,valid)
+        # Read-only side channel. Never feed a forecast back as an observation
+        # or use it to grant permissions, pick a view or prolong a hold.
+        if self.mode=='full':
+            vector,info = self.history.step(now,state,valid,cue,end)
+            self.evidence = vector,valid
+            record.update(info)
+            if info['episode_event']:
+                self.counts['episode_'+info['episode_event']] += 1
+            if self.episode is not None:
+                future = now+self.episode.info['horizon_s']
+                if duration is None or future<duration:
+                    prediction = self.episode.predict(vector,valid,self.ids,self.approved)
+                    if prediction:
+                        record.update(prediction,future_time_s=future)
+        if self.timing is not None and pgm in self.approved:
+            record['timing'] = self.timing.predict(state,valid,self.ids.index(pgm))
         if not valid.any():
             return
         best,role,score = self.predict(state,valid)
@@ -125,6 +148,13 @@ class NarrativeReview:
             return
         if self.mode!='rule' and (best!=pgm or role not in ('action','detail') or score<.60):
             return
+        # Never delay a switch to a new subject, or invent a way back from
+        # an initial camera that was not an observed P2 cutaway.
+        if record['source']!=target or not r.get('activity_return_ready'):
+            reason = 'unmatched_return' if record['source']!=target else 'unavailable_return'
+            record['blocked_reason'] = reason
+            self.counts[reason] += 1
+            return
         if self.first_block is None:
             self.first_block = t
             self.counts['held_episodes'] += 1
@@ -137,12 +167,10 @@ class NarrativeReview:
 class NarrativeReplay:
     """Offline P4 review state, deliberately downstream from scene/rhythm/P2.
 
-    Its detector frames are shared with P2 by the caller, but it owns a separate
-    short-lived tracker because its story state must not change P2's choice.
+    Reads the same per-tick tracking sample as P2 without advancing it again.
     """
-    def __init__(self,root,m,path,approved,detector=None):
-        from .action_probe_v2 import ActionProbe
-        from .action_tracks_v2 import ActionTracks
+    def __init__(self,root,m,path,approved,timing_checkpoint=None,episode_checkpoint=None,
+                 fusion_checkpoint=None,activity_cameras=None):
         self.path = Path(path)
         self.sha = digest_file(self.path)
         model,p = load_head(path)
@@ -152,25 +180,39 @@ class NarrativeReplay:
         if m['split']!='train' and media.intersection(p['training_media']):
             raise ValueError('Narrative training source in validation or test')
         self.ids = [c['id'] for c in m['cameras']]
-        self.review = NarrativeReview(model,p['roles'],self.ids,approved)
+        audit = None
+        if timing_checkpoint is not None:
+            from .shot_timing_v2 import TimingAudit
+            audit = TimingAudit(timing_checkpoint,m,p['spec']['language'])
+        episode = None
+        if episode_checkpoint is not None:
+            from .episode_model_v2 import EpisodeAudit
+            episode = EpisodeAudit(episode_checkpoint,p['spec']['language'],m)
+        self.fusion = None
+        if fusion_checkpoint is not None:
+            from .fusion_v2 import FusionAudit
+            self.fusion = FusionAudit(fusion_checkpoint,p['spec']['language'],set(approved)&set(activity_cameras or []),m)
+        self.review = NarrativeReview(model,p['roles'],self.ids,approved,timing=audit,episode=episode)
         self.clock = SpeechClock(SpeechProbe(root,p['spec']['language']),m['cameras'])
-        self.probe = ActionProbe(root,detector)
-        self.tracks = ActionTracks(self.ids)
         self.duration = m['duration_s']
-        self.info = dict(qualification=p['qualification'],language=p['spec']['language'],
+        self.info = dict(qualification=p['qualification'],language=p['spec']['language'],approved=approved,
                          learned_roles=[k for k,v in zip(ROLES,p['roles']) if v],checkpoint_sha256=self.sha,
-                         code=digest_file(Path(__file__)),professional_evidence=False,offline_only=True,
+                         code=digest_file(Path(__file__)),episode_code=digest_file(Path(__file__).with_name('episode_v2.py')),
+                         professional_evidence=False,offline_only=True,
                          execute_allowed=False,production_approved=False)
 
-    def apply(self,p,r,sample,stop_file):
+    def apply(self,p,r,sample,stop_file,pictures=None):
         cue,end = self.clock.step(r['decision_time_s'],self.duration,p['audio_end_s'][0],
                                   bool(p['audio_mask'][0]) and bool(r['eligible_audio']),stop_file)
-        self.review.apply(p,r,sample,cue,end,self.clock.lag)
-
-    def sample(self,t,block):
-        return self.tracks.step(t,block)
+        self.review.apply(p,r,sample,cue,end,self.clock.lag,self.duration)
+        if self.fusion:
+            r['narrative']['fusion'] = self.fusion.score(p,r,self.review.evidence,pictures,self.duration)
+        return cue,end,self.clock.lag
 
     def report(self):
         if digest_file(self.path)!=self.sha:
             raise ValueError('Narrative checkpoint changed')
-        return dict(self.info,counts=dict(self.review.counts))
+        return dict(self.info,counts=dict(self.review.counts),
+                    fusion=self.fusion.report() if self.fusion else None,
+                    episode=self.review.episode.report() if self.review.episode else None,
+                    timing=self.review.timing.report() if self.review.timing else None)
