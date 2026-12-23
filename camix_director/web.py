@@ -21,6 +21,7 @@ from .web_core import CODE_ROOT, JobManager, scoped, relative, read_json, pack_i
 ASSETS=Path(__file__).with_name('web_assets')
 PAGES={'/':'index.html','/v2':'v2.html','/v2-model':'v2-model.html','/v2-monitor':'v2-monitor.html'}
 STATIC={**PAGES,**{'/'+name:name for name in (*PAGES.values(),'app.js','style.css','studio.js','studio.css',
+                                            'workspace.css','workspace.js','overview.js',
                                             'v2.js','v2.css','v2-model.js','v2-monitor.js','v2-monitor.css')}}
 
 

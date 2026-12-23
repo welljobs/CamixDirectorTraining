@@ -1,28 +1,29 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Camix · V2 策略研究</title><link rel="stylesheet" href="/v2.css"><script src="/v2-model.js" defer></script></head><body>
-<header><div><a href="/v2">← 长事件与审片标注</a><h1>导播策略研究 <span>P2 → P6 · Research</span></h1><p>可训练、可回放、可比较、可导出。每个阶段独立验收，不自动批准真实切播。</p></div><a href="/v2-monitor">P5 · 导播监看台 →</a><a href="#p6">P6 · 导演纠正与对比 →</a><button id="s-refresh">刷新清单</button></header>
-<div class="notice"><strong>模型结构可用 ≠ 专业导播能力已验证。</strong>可选本地多模态增强，缺失的感知不补造；技术画质不等于审美。弱监督用于发言跟随、活动覆盖或画质对照实验，不能证明实时性能或叙事质量。</div><div id="s-error" role="alert" hidden></div><div id="s-message" role="status" hidden></div>
-<main><aside>
-<section class="card"><h2>共同研究条件</h2><label class="check"><input id="s-synthetic" type="checkbox">我确认合成素材、标签与自动检查只证明工程链路</label><label>语料清单<select id="s-corpus"></select></label><label>当前 V2 策略<input id="s-checkpoint" list="s-policies" placeholder="runs/v2/…/best.pt"></label><datalist id="s-policies"></datalist><p>V1 视觉编码器与 V2 策略检查点不可互换。</p></section>
-<section class="card"><h2>阶段任务</h2><p id="s-job">等待操作</p><progress id="s-progress" max="100" value="0"></progress><button id="s-stop" disabled>协作停止当前任务</button><pre id="s-logs">所有操作使用独立工作进程和工作区任务锁。</pre></section>
-<section class="card"><h2>完整合成冒烟</h2><p>生成素材、人工偏好形式的虚构测试标签与明确标注的自动审核；训练/偏好/蒸馏/导出/影子全部走一遍。不是人类导演证据。</p><label>本地 V1 视觉权重<input id="s-encoder-weights" list="s-encoder-list"></label><datalist id="s-encoder-list"></datalist><label>权重 SHA256<input id="s-encoder-sha"></label><button id="s-weight-hash">读取本地权重身份</button><label class="check"><input id="s-smoke-coreml" type="checkbox">同时做 Mac Core ML CPU 数值检查</label><button id="s-smoke">运行明确标注的合成全链路</button></section>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>策略训练 · Camix</title><link rel="stylesheet" href="/v2.css"><link rel="stylesheet" href="/workspace.css"><script defer src="/workspace.js"></script><script src="/v2-model.js" defer></script></head><body data-surface="model">
+<header class="page-heading"><div><h1>策略训练</h1><p>配置 V2 模型、验证选镜效果，所有任务仅在本机执行。</p></div><a href="/v2-monitor" class="action"><span data-icon="screen"></span>导播监看台</a></header>
+<nav id="steps" aria-label="工作步骤"></nav>
+<div id="s-error" role="alert" hidden></div><div id="s-message" role="status" hidden></div>
+<main id="main"><aside>
+<section class="card"><h2>运行配置</h2><label class="check"><input id="s-synthetic" type="checkbox">允许合成数据，仅用于流程测试</label><label>语料清单<select id="s-corpus"></select></label><label>当前 V2 策略<input id="s-checkpoint" list="s-policies" placeholder="runs/v2/…/best.pt"></label><datalist id="s-policies"></datalist><p>请使用 V2 策略，不可混用 V1 视觉权重。</p><details id="source-settings"><summary>回放事件与特征</summary><label>选择一个事件的特征<select id="s-replay-member"></select></label><div class="grid two"><label>索引路径<input id="s-index"></label><label>缓存 ID<input id="s-cache"></label></div><button id="s-read-member">填入所选事件</button></details></section>
+<section class="card"><h2>任务状态</h2><p role="status" id="s-job">等待操作</p><progress aria-label="当前训练进度" id="s-progress" max="100" value="0"></progress><button id="s-stop" disabled>协作停止当前任务</button><pre id="s-logs">提交后在此显示运行日志。</pre></section>
+<section class="card"><h2>合成流程测试</h2><p>生成素材、人工偏好形式的虚构测试标签与明确标注的自动审核；训练/偏好/蒸馏/导出/影子全部走一遍。不是人类导演证据。</p><label>本地 V1 视觉权重<input id="s-encoder-weights" list="s-encoder-list"></label><datalist id="s-encoder-list"></datalist><label>权重 SHA256<input id="s-encoder-sha"></label><button id="s-weight-hash">读取本地权重身份</button><label class="check"><input id="s-smoke-coreml" type="checkbox">同时做 Mac Core ML CPU 数值检查</label><button id="s-smoke">运行明确标注的合成全链路</button></section>
 </aside><div class="workspace">
-<section class="card"><h2>0 · 选择特征 / 可选离线增强</h2><label>选择一个事件的特征<select id="s-replay-member"></select></label><div class="grid two"><label>索引路径<input id="s-index"></label><label>缓存 ID<input id="s-cache"></label></div><button id="s-read-member">填入所选事件</button>
-<p>先选择基础特征并点“填入”。增强会另存一份缓存，保留原始素材、审核状态与基础特征。需事先安装本地感知权重。</p>
+<section class="card" data-step="data"><h2>0 · 事件特征与增强</h2><p>先在运行配置中选择事件，点击「填入所选事件」，再选择需要的增强方式。</p>
+<p>增强会另存一份缓存，保留原始素材、审核状态与基础特征。需事先安装本地感知权重。</p>
 <label class="check"><input type="checkbox" id="s-shared">公共混音 · 轻量说话人跟随（不转写、不启用独立话筒）</label>
 <p>使用一条公共音轨，或对所有不重复的已声明音轨等权混音。只保留每个机位的声画分数、置信度和可用标记。与完整多模态分支分开训练。</p>
 <label>转写语言<select id="s-language"><option value="auto">自动</option><option value="zh">中文</option><option value="en">英文</option></select></label>
 <label class="check"><input type="checkbox" id="s-consent">我确认可在本地处理语音和人脸，并根据所选模式保存分数或转写、匿名轨迹与物体检测记录</label>
 <button id="s-enrich">生成增强特征</button><p>训练时只勾选同版本、同语言和同一编码器的特征。此处选择的缓存也用于回放和影子记录。</p></section>
-<section class="card"><h2>1 · 创建经过检查的研究语料清单</h2><p>在上一页完成审核，并生成“研究样本”索引与冻结特征。这里不把预览包或未审核标签升级成训练数据；编码器/预处理不一致、事件或源内容跨划分会被拒绝。</p><div id="s-members"></div><button id="s-create-corpus" class="primary">检查并创建所选语料清单</button></section>
-<section class="card"><h2>2 · P2/P3 策略训练 / P4 偏好 / P5 蒸馏</h2><div class="grid three"><label>目标<select id="s-mode"><option value="supervised">监督式多任务导播</option><option value="preference">审核片段的相对轨迹偏好</option><option value="director">P6 · 导演分歧偏好</option><option value="distill">因果教师 → 轻量学生</option></select></label><label>设备<select id="s-device"><option value="cpu">CPU</option><option value="mps">MPS（可用时）</option><option value="cuda">CUDA（可用时）</option></select></label><label>计划轮数<input id="s-epochs" type="number" value="10" min="1" max="10000"></label><label>学习率<input id="s-lr" type="number" value="0.0003" step="any"></label><label>早停耐心（0 关闭）<input id="s-patience" type="number" value="0" min="0"></label><label>随机种子<input id="s-seed" type="number" value="42" min="0"></label></div>
-<div class="grid two"><label>微调父模型（可空）<input id="s-parent" list="s-policies"></label><label>轮边界恢复 last.pt（可空）<input id="s-resume" list="s-resume-list"></label><datalist id="s-resume-list"></datalist><label>偏好参考 / 蒸馏教师（对应目标必填）<input id="s-teacher" list="s-policies"></label><label>偏好 β / 蒸馏权重<div class="row"><input id="s-beta" type="number" value="0.2" step="any" aria-label="偏好 beta"><input id="s-distill-weight" type="number" value="0.5" step="any" aria-label="蒸馏权重"></div></label></div>
-<button id="s-read-config">读取父模型 / 恢复模型配置与计划</button><label>策略配置（创建语料时自动填入特征维度；仅在每路话筒和机位一一绑定时启用 aligned_mics）<textarea id="s-config" rows="12" spellcheck="false"></textarea></label><p>恢复范围明确为“已提交的整轮边界”：中途停止会重做未提交轮次，不伪装为中间批次精确恢复。没有标注的意图/事件任务不造标签。风格名/备注不做自然语言理解；可选 pace/reaction_bias/detail_bias 数值条件来自审片清单。</p><button id="s-train" class="primary">启动对应研究训练</button></section>
-<section class="card"><h2>2b · 访谈人物与演示活动选镜</h2>
+<section class="card" data-step="data"><h2>1 · 创建训练语料</h2><p>在「事件与审片」中完成审核，并生成“研究样本”索引与冻结特征。这里不把预览包或未审核标签升级成训练数据；编码器/预处理不一致、事件或源内容跨划分会被拒绝。</p><div id="s-members"></div><button id="s-create-corpus" class="primary">检查并创建所选语料清单</button></section>
+<section class="card" data-step="train"><h2>2 · 主策略训练</h2><p>从运行配置中选择语料，设置本次训练参数。第一次使用？先<a href="#data">检查特征并创建语料</a>。</p><div class="grid three"><label>目标<select id="s-mode"><option value="supervised">监督式多任务导播</option><option value="preference">审核片段的相对轨迹偏好</option><option value="director">P6 · 导演分歧偏好</option><option value="distill">因果教师 → 轻量学生</option></select></label><label>设备<select id="s-device"><option value="cpu">CPU</option><option value="mps">MPS（可用时）</option><option value="cuda">CUDA（可用时）</option></select></label><label>计划轮数<input id="s-epochs" type="number" value="10" min="1" max="10000"></label><label>学习率<input id="s-lr" type="number" value="0.0003" step="any"></label><label>早停耐心（0 关闭）<input id="s-patience" type="number" value="0" min="0"></label><label>随机种子<input id="s-seed" type="number" value="42" min="0"></label></div>
+<hr><h3>权重与微调</h3><div class="grid two"><label>微调父模型（可空）<input id="s-parent" list="s-policies"></label><label>轮边界恢复 last.pt（可空）<input id="s-resume" list="s-resume-list"></label><datalist id="s-resume-list"></datalist><label>参考策略或蒸馏教师<input id="s-teacher" list="s-policies"></label><div class="grid two"><label>偏好 β<input id="s-beta" type="number" value="0.2" step="any" aria-label="偏好 beta"></label><label>蒸馏权重<input id="s-distill-weight" type="number" value="0.5" step="any" aria-label="蒸馏权重"></label></div></div>
+<button id="s-read-config">读取父模型 / 恢复模型配置与计划</button><details><summary>高级模型结构</summary><label>策略配置（创建语料时自动填入特征维度；仅在每路话筒和机位一一绑定时启用 aligned_mics）<textarea id="s-config" rows="12" spellcheck="false"></textarea></label><p>恢复范围明确为“已提交的整轮边界”：中途停止会重做未提交轮次，不伪装为中间批次精确恢复。没有标注的意图/事件任务不造标签。风格名/备注不做自然语言理解；可选 pace/reaction_bias/detail_bias 数值条件来自审片清单。</p></details><button id="s-train" class="primary">启动训练</button><span class="help-inline">使用独立目录保存，不覆盖已有权重。</span></section>
+<section class="card" data-step="special"><h2>2b · 人物与活动选镜</h2>
 <p>单独训练可见性排序分支，不修改导播策略。使用已审核的公共混音语料，仅含训练和验证集。标注多个可见机位，空集合仅用于明确“均不可见”的时段；没标注的时间不算负例。不做身份识别。</p>
 <label class="check"><input type="checkbox" id="s-activity-consent">我已确认本批素材的人体检测与短时动作分析权限（单次）</label>
 <button id="s-activity-train">按已审核事件训练活动分支（80 轮）</button>
 </section>
-<section class="card"><h2>2c · 访谈导播联合训练</h2>
+<section class="card" data-step="special"><h2>2c · 访谈导播联合训练</h2>
 <p>已有公共混音主策略时，一次训练活动、叙事和联合评分三个配套模型。自动处理离席和缺路、少数机位、短发言和按事件校准。仅用于主体通常为说话人的访谈或会议，不控制直播。</p>
 <p>至少两个独立训练事件和一个验证事件，每个事件只用一份审核记录。需要主体与动作偏好、活动可见性标注；每折训练需要至少两个有声画轨迹的主体机位。不要加入封存测试。</p>
 <p>只训练审核过的训练/验证事件，目标是“主体 / 动作 / 反应 / 细节”中的单一镜头意图集合；不读取节目输出、机位名称、人物身份或转录文本作为模型输入。语音在本机转为短时、不可逆的内容锚点和话题距离分数，训练与回放均不保存原文。</p>
@@ -45,11 +46,11 @@
 <button id="s-fusion-train">训练联合导演评分与短记忆对照（各 50 轮）</button>
 </details>
 </section>
-<section class="card"><h2>2d · 视觉偏好与镜头连续性</h2>
+<section class="card" data-step="special"><h2>2d · 画面审美与镜头连续性</h2>
 <p>仅用训练和验证事件，按审核过的 A/B 学习。理由限技术画质、构图审美或连续性；平局约束等分，不确定和混合叙事理由跳过。每组至少一条明确偏好。与第 4 步整段模型分开保存。</p>
 <label class="check"><input id="s-aesthetic-consent" type="checkbox" autocomplete="off">本次训练已获本地人脸、构图与短时运动分析授权</label>
 <button id="s-aesthetic-train">训练视觉偏好分支（80 轮）</button></section>
-<section class="card"><h2>3 · 独立事件评估与自身路径回放</h2><div class="grid three"><label>评估划分<select id="s-split"><option value="test">测试</option><option value="validation">验证（通常已见）</option><option value="train">训练（已见诊断）</option></select></label><label>最短保持保护（秒）<input id="s-hold" type="number" value="2" step="any" min="0"></label><label>实验概率门槛（未校准）<input id="s-probability" type="number" value="0" min="0" max="1" step="any"></label></div><label class="check"><input type="checkbox" id="s-mics">仅逐人独立耳麦模型必选：我已试听并核对本次每个事件的音轨与机位顺序一一对应（单次有效）</label><label class="check"><input id="s-seen" type="checkbox">仅作已见事件诊断，不能作为独立测试</label><button id="s-evaluate">消融＋同信息条件闭环基线</button><hr>使用第 0 步填入的索引和缓存。
+<section class="card" data-step="replay"><h2>3 · 独立评估与回放</h2><div class="grid three"><label>评估划分<select id="s-split"><option value="test">测试</option><option value="validation">验证（通常已见）</option><option value="train">训练（已见诊断）</option></select></label><label>最短保持保护（秒）<input id="s-hold" type="number" value="2" step="any" min="0"></label><label>实验概率门槛（未校准）<input id="s-probability" type="number" value="0" min="0" max="1" step="any"></label></div><label class="check"><input type="checkbox" id="s-mics">仅逐人独立耳麦模型必选：我已试听并核对本次每个事件的音轨与机位顺序一一对应（单次有效）</label><label class="check"><input id="s-seen" type="checkbox">仅作已见事件诊断，不能作为独立测试</label><button id="s-evaluate">消融＋同信息条件闭环基线</button><hr>使用第 0 步填入的索引和缓存。
 <fieldset><legend>访谈空镜保护 · 仅公共混音模型</legend>
 <label class="check"><input type="checkbox" id="s-scene">回放、记录包和影子启用人体与人脸检查</label>
 <label class="check"><input type="checkbox" id="s-rhythm">实验性对话节奏（须启用上方检查）：延后短促或竞争中的切镜，减少快速回切</label>
@@ -81,26 +82,25 @@
 <p>输出 shot-audit.csv；只读已选镜头，不改切点或填补人工接管区间。弱监督权重只学了画质变化，不能代表导演审美。</p>
 </fieldset><button id="s-replay">学习策略的完整事件回放</button>
 <label>学习策略回放报告<input id="s-replay-report" list="s-replay-list"></label><datalist id="s-replay-list"></datalist><button id="s-correct">建立未审核的专家纠正草稿</button><p>纠正草稿绑定实际回放路径；旧相对机位标签、A/B 与审核不复制。请回审片页补新标签，再审核、提特征并加入训练。不会用模型自身建议冒充专家答案。</p></section>
-<section class="card"><h2>4 · 离线节目片段质量模型</h2><p>审核 A/B 为训练目标，允许平局并忽略不确定。完整片段评分只用于离线研究，不喂给实时策略当未来信息，也不替代独立导演盲评。</p><div class="grid two"><label>质量模型轮数<input id="s-quality-epochs" type="number" value="5" min="1"></label><label>质量模型学习率<input id="s-quality-lr" type="number" value="0.001" step="any"></label></div><button id="s-quality-train">训练离线片段质量模型</button><label>质量模型（不是策略）<input id="s-quality-checkpoint" list="s-quality-list"></label><datalist id="s-quality-list"></datalist><button id="s-quality-evaluate">独立测试事件的 A/B 评价</button></section>
-<section class="card" id="p5"><h2>5 · 本地导播演练</h2>
-<p>使用第 0 步的索引与缓存、左侧的 V2 主策略，以及第 3 步本次勾选授权的分支。打包权重、导出策略、离线回放，再对比压缩候选并演练断路、超时和人工接管。</p>
+<section class="card" data-step="special"><h2>4 · 离线片段质量</h2><p>审核 A/B 为训练目标，允许平局并忽略不确定。完整片段评分只用于离线研究，不喂给实时策略当未来信息，也不替代独立导演盲评。</p><div class="grid two"><label>质量模型轮数<input id="s-quality-epochs" type="number" value="5" min="1"></label><label>质量模型学习率<input id="s-quality-lr" type="number" value="0.001" step="any"></label></div><button id="s-quality-train">训练离线片段质量模型</button><label>质量模型（不是策略）<input id="s-quality-checkpoint" list="s-quality-list"></label><datalist id="s-quality-list"></datalist><button id="s-quality-evaluate">独立测试事件的 A/B 评价</button></section>
+<section class="card" data-step="p5" id="p5"><h2>5 · 本地导播演练</h2>
+<p>请填入运行配置中的事件、特征与 V2 主策略。需要附加分支时，先到<a href="#replay">评估回放</a>确认本次授权。打包权重、导出策略、离线回放，再对比压缩候选并演练断路、超时和人工接管。</p>
 <label>可选 · 同一份基础视觉编码器（校验 SHA256，留空使用现有缓存）<input id="s-bundle-encoder" list="s-encoder-list" placeholder="runs/…/best.pt"></label>
 <label class="check"><input id="s-rehearsal-coreml" type="checkbox">同时验证 Core ML（仅 Mac CPU）</label>
 <button class="primary" id="s-rehearse">打包并演练所选事件</button> · <a id="s-monitor" href="/v2-monitor">打开导播监看台 →</a>
 <p>监看台并排显示离线回放与按播放时钟逐步推理的主策略。活动、叙事、联合评分和逐镜审片仍只在离线侧。不会执行真实切换。</p></section>
-<section class="card"><h2>高级 · 策略步导出与只记录建议的影子接口</h2><label class="check"><input id="s-coreml" type="checkbox">同时生成 Core ML 并在 Mac CPU 上验证独立递归记忆数值</label><button id="s-export">导出 TorchScript / 可选 Core ML</button><p>导出输入是编码后的特征，不是完整 RGB/PCM 采集系统。需要相同编码器和因果适配器；不等于 iPad / Neural Engine / 整链路性能通过。</p><button id="s-packets">从所选事件导出记录式特征包</button><label>特征包 JSONL<input id="s-packets-path" placeholder="data/v2_packets/….jsonl"></label><button id="s-shadow">运行记录式影子建议</button><p>此处不接 RTC/RTMP，不执行 TAKE，实际 PGM 由调用方提供。概率未校准，不称作可靠性。协议拒绝未来输入、槽映射突变和错误编码器身份。</p></section>
-<section class="card" id="p6">
-<h2>6 · P6 导演纠正与新旧策略对比</h2>
+<section class="card" data-step="p5"><h2>策略导出与影子测试</h2><label class="check"><input id="s-coreml" type="checkbox">同时生成 Core ML 并在 Mac CPU 上验证独立递归记忆数值</label><button id="s-export">导出 TorchScript / 可选 Core ML</button><p>导出输入是编码后的特征，不是完整 RGB/PCM 采集系统。需要相同编码器和因果适配器；不等于 iPad / Neural Engine / 整链路性能通过。</p><button id="s-packets">从所选事件导出记录式特征包</button><label>特征包 JSONL<input id="s-packets-path" placeholder="data/v2_packets/….jsonl"></label><button id="s-shadow">运行记录式影子建议</button><p>此处不接 RTC/RTMP，不执行 TAKE，实际 PGM 由调用方提供。概率未校准，不称作可靠性。协议拒绝未来输入、槽映射突变和错误编码器身份。</p></section>
+<section class="card" data-step="p6" id="p6"><h2>6 · 导演纠正与策略对比</h2>
 <p><a href="/v2-monitor">监看台记录人工版本 →</a> 在审片台逐段更新 A/B、核对原因并保存审核。重新生成训练索引和特征，再加入语料。每场只选一个修订，训练和验证场次都要有明确偏好。</p>
 <label>基准策略（冻结参考）<input list="s-policies" id="s-baseline" placeholder="选择微调前的 best.pt"></label>
 <button id="s-use-current">将当前策略设为基准</button>
 <button id="s-p6-train" class="primary">从基准训练候选</button>
-<p>沿用共同语料和第 2 步的设备、轮数、学习率、早停、种子和 β。自动继承基准结构，不读取父模型或恢复栏。完成后“当前 V2 策略”指向新候选，不覆盖原文件。</p>
+<p>沿用共同语料和<a href="#train">策略训练</a>中的设备、轮数、学习率、早停、种子和 β。自动继承基准结构，不读取父模型或恢复栏。完成后“当前 V2 策略”指向新候选，不覆盖原文件。</p>
 <button id="s-compare" class="primary">独立测试：基准 vs 当前策略</button>
-<p>只回放未参与训练和选模的 test 原始场次；同一持镜下限，不启用额外分支。独立麦克风需重新勾选第 3 步确认。报告展示选镜、漏切、快速回切和事件覆盖，不作商用放行。</p>
+<p>只回放未参与训练和选模的 test 原始场次；同一持镜下限，不启用额外分支。独立麦克风需重新勾选<a href="#replay">评估回放</a>中的确认。报告展示选镜、漏切、快速回切和事件覆盖，不作商用放行。</p>
 <label>历史对比<select id="s-director-reports"></select></label>
 <button id="s-show-comparison">查看对比结果</button>
 <pre id="s-director-summary" aria-live="polite" hidden></pre>
 </section>
-<section class="card"><h2>7 · 证据门槛与报告</h2><label>独立策略评估报告<input id="s-evaluation" list="s-reports-list"></label><div class="grid two"><label>同策略导出报告<input id="s-export-report" list="s-reports-list"></label><label>同策略影子报告<input id="s-shadow-report" list="s-reports-list"></label><label>独立质量模型报告<input id="s-quality-report" list="s-reports-list"></label></div><datalist id="s-reports-list"></datalist><button id="s-gate">核对研究候选门槛</button><p>合成数据、样本不足、消融无收益、错误报告身份会阻止晋级。即使研究项通过，production_approved 仍为 false，专业盲评、校准、真实设备与实时影子要另行验收。</p><hr><label>查看已有 JSON 报告<select id="s-report"></select></label><button id="s-show-report">打开报告内容</button><pre id="s-summary" role="status" hidden></pre><pre id="s-result">等待研究操作。</pre></section>
-</div></main><footer>本地研究 · 不修改 V1 权重 · 不操作真实节目</footer></body></html>
+<section class="card" data-step="reports"><h2>7 · 验收与报告</h2><label>独立策略评估报告<input id="s-evaluation" list="s-reports-list"></label><div class="grid two"><label>同策略导出报告<input id="s-export-report" list="s-reports-list"></label><label>同策略影子报告<input id="s-shadow-report" list="s-reports-list"></label><label>独立质量模型报告<input id="s-quality-report" list="s-reports-list"></label></div><datalist id="s-reports-list"></datalist><button id="s-gate">核对研究候选门槛</button><p>合成数据、样本不足、消融无收益、错误报告身份会阻止晋级。即使研究项通过，production_approved 仍为 false，专业盲评、校准、真实设备与实时影子要另行验收。</p><hr><label>查看已有 JSON 报告<select id="s-report"></select></label><button id="s-show-report">打开报告内容</button></section>
+<section class="card output-card" id="report-output" hidden><h2>任务结果</h2><pre id="s-summary" role="status" hidden></pre><pre id="s-result">等待任务结果。</pre></section></div></main><footer>本地研究 · 不修改 V1 权重 · 不操作真实节目</footer></body></html>

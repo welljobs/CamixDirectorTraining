@@ -78,7 +78,7 @@ async function start(command,payload){
    payload.confirm_aligned_mics=$('s-mics').checked;
    $('s-mics').checked=false;
  }
- const job=await api('/api/studio/v2/stages/'+command,payload);state.job=job.id;$('s-stop').disabled=false;note('任务已提交；关闭网页不等于停止任务。');poll(job.id);}
+ const job=await api('/api/studio/v2/stages/'+command,payload);state.job=job.id;$('s-progress').removeAttribute('value');$('s-stop').disabled=false;$('s-stop').closest('details').open=true;note('任务已提交；关闭网页不等于停止任务。');poll(job.id);}
 function summarize(r){
  const pct=x=>x==null?'无样本':(100*x).toFixed(1)+'%';
  const lines=[];
@@ -330,8 +330,8 @@ function summarize(r){
  if(r.qualification==='weak_ami_only'&&r.diagnostic)lines.push('单人发言弱标签 · 仅验证诊断，不代表专业导播', '模型 '+pct(r.diagnostic.full.speaker_match)+' · 平滑音量 '+pct(r.diagnostic.audio_ema.speaker_match));
  $('s-summary').textContent=lines.join('\n');$('s-summary').hidden=!lines.length;
 }
-async function show(path){const report=await api('/api/studio/v2/report?path='+encodeURIComponent(path));summarize(report);$('s-result').textContent=JSON.stringify(report,null,2);return report;}
-async function poll(id){await guard(async()=>{const job=await api('/api/job?id='+encodeURIComponent(id));if(state.job!==id)return;$('s-job').textContent=`${job.kind} · ${job.status}\n${job.output_relative||''}`;const p=job.progress;if(p&&p.batches)$('s-progress').value=100*p.batch/p.batches;$('s-logs').textContent=(await api('/api/logs?id='+encodeURIComponent(id))).text;if(!['completed','failed','cancelled','interrupted'].includes(job.status)){setTimeout(()=>poll(id),1200);return;}$('s-stop').disabled=true;await refresh();if(job.status!=='completed')throw new Error(job.error||'任务未完成，请查看日志');note('研究任务完成；请检查输出与证据边界，不代表生产批准。');const out=job.output_relative,kind=job.kind.replace('v2_stage_','');
+async function show(path){const report=await api('/api/studio/v2/report?path='+encodeURIComponent(path));summarize(report);$('report-output').hidden=false;$('s-result').textContent=JSON.stringify(report,null,2);return report;}
+async function poll(id){await guard(async()=>{const job=await api('/api/job?id='+encodeURIComponent(id));if(state.job!==id)return;$('s-job').textContent=CamixWorkspace.taskStatus(job);const p=job.progress;if(p&&p.batches)$('s-progress').value=100*p.batch/p.batches;$('s-logs').textContent=(await api('/api/logs?id='+encodeURIComponent(id))).text;if(!['completed','failed','cancelled','interrupted'].includes(job.status)){setTimeout(()=>poll(id),1200);return;}$('s-stop').disabled=true;$('s-progress').value=job.status==='completed'?100:0;await refresh();if(job.status!=='completed')throw new Error(job.error||'任务未完成，请查看日志');note('研究任务完成；请检查输出与证据边界，不代表生产批准。');const out=job.output_relative,kind=job.kind.replace('v2_stage_','');
 if(kind==='enrich'){$('s-activity-confirm').checked=false;$('s-scene-confirm').checked=false;const r=await show(out+'/feature-report.json');$('s-index').value=r.index;$('s-cache').value=r.cache_id;$('s-replay-member').value=String(state.catalog.members.findIndex(m=>m.cache_id===r.cache_id));$('s-consent').checked=false;note('已填入增强缓存。请在第 1 步勾选同一组增强特征。');}
 if(kind==='director-compare'){
  const path=out+'/director-comparison.json';
@@ -415,7 +415,7 @@ on('s-evaluate',()=>start('evaluate',{...base(),...checkpoint(),split:$('s-split
 on('s-rehearse',()=>start('replay',{...checkpoint(),...member(),...protection(),rehearsal:true,
  coreml:$('s-rehearsal-coreml').checked,encoder_weights:$('s-bundle-encoder').value.trim()||null}));
 on('s-quality-train',()=>start('quality-train',{...base(),epochs:number('s-quality-epochs'),lr:number('s-quality-lr')}));on('s-quality-evaluate',()=>start('quality-evaluate',{...base(),checkpoint:$('s-quality-checkpoint').value.trim()}));on('s-export',()=>start('export',{...checkpoint(),coreml:$('s-coreml').checked,steps:12}));on('s-packets',()=>start('packets',member()));on('s-shadow',()=>start('shadow',{...checkpoint(),...protection(),packets:$('s-packets-path').value.trim()}));
-on('s-gate',()=>start('gate',{...checkpoint(),evaluation:$('s-evaluation').value.trim(),export_report:$('s-export-report').value.trim()||null,shadow_report:$('s-shadow-report').value.trim()||null,quality_evaluation:$('s-quality-report').value.trim()||null}));on('s-show-report',()=>show($('s-report').value));on('s-stop',()=>state.job?api('/api/stop',{id:state.job}):null);
+on('s-gate',()=>start('gate',{...checkpoint(),evaluation:$('s-evaluation').value.trim(),export_report:$('s-export-report').value.trim()||null,shadow_report:$('s-shadow-report').value.trim()||null,quality_evaluation:$('s-quality-report').value.trim()||null}));on('s-show-report',async()=>{await show($('s-report').value);$('report-output').scrollIntoView({block:'start'});});on('s-stop',()=>state.job?api('/api/stop',{id:state.job}):null);
 on('s-weight-hash',async()=>{$('s-encoder-sha').value=(await api('/api/studio/v2/weights?path='+encodeURIComponent($('s-encoder-weights').value))).sha256;});on('s-smoke',()=>start('smoke',{allow_synthetic:$('s-synthetic').checked,weights:$('s-encoder-weights').value.trim(),weights_sha256:$('s-encoder-sha').value.trim(),coreml:$('s-smoke-coreml').checked}));
 guard(refresh);
 })();

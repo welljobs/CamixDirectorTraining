@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Camix · 导播监看台</title>
-<link rel="stylesheet" href="/v2-monitor.css"><script src="/v2-monitor.js" defer></script>
+<link rel="stylesheet" href="/v2-monitor.css"><link rel="stylesheet" href="/workspace.css"><script defer src="/workspace.js"></script><script src="/v2-monitor.js" defer></script>
 </head>
-<body>
-<header><a href="/v2-model#p5">← 训练台</a><h1>Camix <span>/</span> 导播监看台</h1><strong>本地模拟 · 不接管直播</strong></header>
-<main>
+<body data-surface="monitor">
+<header class="page-heading"><h1>导播监看台</h1><strong>本地模拟 · 不接管直播</strong></header>
+<main id="main">
   <section class="setup">
-    <label>演练记录<select id="runs"></select></label>
+    <label for="runs"><span>演练记录　<a href="/v2-model#p5">配置新演练 →</a></span><select id="runs"></select></label>
     <label>可选应急备机 ID<input id="backup" placeholder="未指定则请求人工选择"></label>
     <button id="open" class="accent" disabled>载入演练</button>
     <details><summary>场景、独立耳麦授权</summary>
@@ -21,21 +21,21 @@
   <p role="alert" id="error" hidden></p>
   <div class="strip"><span id="event">选择演练记录，载入后开始播放。</span><span id="state" role="status">未载入</span></div>
   <section class="screens">
-    <article><h2><i></i>模拟节目 <span id="pgm">—</span></h2><canvas width="960" height="540" id="live"></canvas>
+    <article><h2><i></i>模拟节目 · PGM <span id="pgm">—</span></h2><canvas width="960" height="540" id="live"></canvas>
       <div class="caption" id="decision">主策略 · 缓存特征逐步推理</div></article>
-    <article><h2>离线对照 <span id="ref">—</span></h2><canvas width="960" height="540" id="offline"></canvas>
+    <article><h2>离线对照 · REF <span id="ref">—</span></h2><canvas width="960" height="540" id="offline"></canvas>
       <div class="caption" id="reference">原回放 · 不受模拟接管影响</div></article>
   </section>
   <section class="transport">
     <button id="play" class="accent" disabled>▶ 开始</button><button id="step" disabled>单步</button>
     <button id="auto" aria-pressed="false" disabled>交还 AI</button>
-    <output id="time">00:00.0</output><progress id="position" value="0" max="1"></progress>
+    <output id="time">00:00.0</output><progress aria-label="演练进度" id="position" value="0" max="1"></progress>
     <span id="latency">策略 — ms</span>
   </section>
   <div class="strip"><h2>机位信号</h2><span>点选机位人工接管 · 勾选断路模拟故障</span></div>
   <section id="sources"></section>
   <section class="feedback">
-    <div class="strip"><h2>P6 · 导演纠正</h2><a href="/v2-model#p6">偏好训练与新旧对比 →</a></div>
+    <div class="strip"><h2>导演纠正</h2><a href="/v2-model#p6">偏好训练与新旧对比 →</a></div>
     <p>点选机位接管，勾选记录，再播放或单步。暂停后保存与离线版有差异的片段。断路、自动建议和无效画面不记录。</p>
     <div class="setup">
       <label><span><input id="record" type="checkbox" disabled autocomplete="off"> 记录人工版本</span></label>

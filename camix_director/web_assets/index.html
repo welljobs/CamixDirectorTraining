@@ -1,17 +1,59 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>Camix · 本地训练台</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/studio.css"><script src="/app.js" defer></script><script src="/studio.js" defer></script></head>
-<body>
-<aside class="sidebar"><a class="brand" href="/" aria-label="Camix 本地训练台"><span class="brand-mark">C<span>·</span></span><span>Camix<strong>DIRECTOR LAB</strong></span></a><div class="workspace-label">工作空间</div><nav aria-label="主导航"><button class="nav active" data-tab="train"><span>◈</span>模型训练</button><button class="nav" data-tab="data"><span>▦</span>数据与预览</button><button class="nav" data-tab="evaluate"><span>◷</span>评估与导出</button><button class="nav" data-tab="annotate"><span>▤</span>审片与标注</button><button class="nav" data-tab="quality"><span>✓</span>数据质量与版本</button><button class="nav" data-tab="experiments"><span>⌁</span>实验与回放</button></nav><a class="nav" href="/v2">V2 · 长事件与节目偏好 →</a><a class="nav" href="/v2-monitor">导播监看台 →</a><a class="nav" href="/v2-model#p6">P6 · 导演偏好训练 →</a><div class="sidebar-note"><span class="local-dot"></span>仅在本机运行<p>数据与计算留在本地。<br>不连接或控制 Camix App。</p><small id="platform-label">正在检查环境…</small></div><div class="sidebar-bottom">LOCAL TRAINING CONSOLE <span>v0.3</span></div></aside>
-<main>
-<header class="topbar"><div class="breadcrumb">实验室 <span>/</span> <strong id="breadcrumb">模型训练</strong></div><div class="top-right"><span id="connection" class="pill">连接中</span><button id="refresh" class="button small ghost">刷新工作区 ↻</button></div></header>
-<div class="page">
-<section class="heading"><div><div class="eyebrow">AUDIOVISUAL · MEMORY · PREFERENCE LEARNING</div><h1 id="page-title">让下一次训练，清晰可见。</h1><p id="page-subtitle">配置多机位模型，观察学习过程，保留每一次实验。</p></div><div class="experiment-badge"><span></span>研究实验 · 未获生产批准</div></section>
-<div class="environment"><div><span class="stat-icon">⌘</span><section><small>运行平台</small><strong id="os-value">—</strong></section></div><div><span class="stat-icon">▤</span><section><small>系统内存</small><strong id="ram-value">—</strong></section></div><div><span class="stat-icon">▧</span><section><small>可用加速</small><strong id="gpu-value">—</strong></section></div><div><span class="stat-icon">◉</span><section><small>可用磁盘</small><strong id="disk-value">—</strong></section></div></div>
-<div id="global-error" class="error-box" role="alert" hidden></div>
-<section id="task-strip" class="global-task-strip" hidden><div><strong id="task-strip-title"></strong><small id="task-strip-output"></small></div><button id="task-strip-logs" class="button small ghost">查看任务与日志</button></section><div class="content-grid">
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>工作区概览 · Camix</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/studio.css"><link rel="stylesheet" href="/workspace.css"><script defer src="/workspace.js"></script><script src="/app.js" defer></script><script src="/studio.js" defer></script><script src="/overview.js" defer></script></head>
+<body data-surface="home">
+<main id="main">
+<div class="page"><div id="global-error" class="error-box" role="alert" hidden></div>
+<section class="heading" hidden>
+<div><h1 id="page-title">模型训练</h1><p id="page-subtitle"></p></div>
+<span class="lab-label">V1 · 基础模型</span></section>
+<section id="task-strip" class="global-task-strip" hidden><div><strong id="task-strip-title"></strong><small id="task-strip-output"></small></div><button id="task-strip-logs" class="button small ghost">查看任务与日志</button></section>
+<section id="overview" aria-label="工作区概览">
+  <div class="dash-heading"><div><h1>工作区概览</h1><p>管理多机位数据、训练任务与导播演练。</p></div>
+    <a class="action" href="/v2-model#train"><span data-icon="plus"></span>配置训练</a></div>
+  <div class="stat-cards">
+    <a href="/v2"><span data-icon="film"></span><span>事件项目<b id="ov-projects">—</b></span><span data-icon="upRight"></span></a>
+    <a href="/v2-model#data"><span data-icon="database"></span><span>训练语料<b id="ov-corpora">—</b></span><span data-icon="upRight"></span></a>
+    <a href="/v2-model#train"><span data-icon="box"></span><span>策略模型<b id="ov-policies">—</b></span><span data-icon="upRight"></span></a>
+    <a href="/v2-monitor"><span data-icon="screen"></span><span>导播演练<b id="ov-rehearsals">—</b></span><span data-icon="upRight"></span></a>
+  </div>
+  <div id="ov-error" class="error-box" role="alert" hidden></div>
+  <div class="dash-grid">
+    <section class="dash-card trend">
+      <div class="dash-row"><h2>训练趋势</h2><select id="ov-run" aria-label="选择训练记录"><option>读取训练记录…</option></select></div>
+      <div class="plot-key"><span>训练损失 <b id="ov-training">—</b></span><span>验证损失 <b id="ov-validation">—</b></span><small id="ov-epoch"></small></div>
+      <div class="plot-wrap"><canvas id="ov-chart" tabindex="0" role="img" aria-label="训练损失趋势，用左右方向键逐轮查看"></canvas>
+        <p id="ov-empty" hidden>完成首轮训练后，这里会显示损失曲线。</p></div>
+    </section>
+    <section class="dash-card preview">
+      <div class="dash-row"><h2><span data-icon="screen"></span>导播监看台</h2><span class="sim-label">本地模拟</span></div>
+      <select id="ov-take" aria-label="选择导播演练"><option>读取演练记录…</option></select>
+      <div class="trace-wrap"><canvas id="ov-trace" role="img" aria-label="离线回放切镜时间线"></canvas>
+        <p id="ov-trace-empty" hidden></p></div>
+      <div class="take-meta" id="ov-meta">仅读取本机演练记录</div>
+      <a class="action" href="/v2-monitor" id="ov-open">进入监看台<span data-icon="arrow"></span></a>
+    </section>
+    <section class="dash-card recent">
+      <div class="dash-row"><h2>最近任务</h2><a href="#jobs">查看全部<span data-icon="right"></span></a></div>
+      <div id="ov-jobs" class="job-list"></div>
+    </section>
+    <section class="dash-card system-card">
+      <div class="dash-row"><h2>本机环境</h2><span data-icon="cpu"></span></div>
+      <div class="environment"><div><span class="stat-icon">⌘</span><section><small>运行平台</small><strong id="os-value">—</strong></section></div><div><span class="stat-icon">▤</span><section><small>系统内存</small><strong id="ram-value">—</strong></section></div><div><span class="stat-icon">▧</span><section><small>可用加速</small><strong id="gpu-value">—</strong></section></div><div><span class="stat-icon">◉</span><section><small>可用磁盘</small><strong id="disk-value">—</strong></section></div></div>
+<p id="platform-label"></p>
+    </section>
+  </div>
+</section>
+
+<div class="content-grid" hidden>
 <div class="primary">
-<section class="tab-panel" id="tab-train">
-<form id="train-form" class="card"><div class="card-heading"><div><h2>训练配置</h2><p>原始音视频输入 · 有限记忆 Transformer · 偏好排序</p></div><span class="step-badge">01 / SETUP</span></div>
+<section class="tab-panel" id="tab-jobs" hidden>
+  <div class="card"><div class="dash-row"><h2>任务记录</h2>
+    <select id="job-filter" aria-label="按任务状态筛选"><option value="">所有状态</option><option value="running">进行中</option><option value="completed">已完成</option><option value="failed">失败或中断</option><option value="cancelled">已停止</option></select></div>
+    <input type="search" id="job-search" placeholder="搜索任务名称或编号" aria-label="搜索任务名称或编号">
+    <div class="job-list" id="all-jobs"></div><p class="muted">显示最近 40 条任务，选择一条查看进度与日志。</p></div>
+</section>
+<section class="tab-panel" id="tab-train" hidden>
+<form id="train-form" class="card"><div class="card-heading"><div><h2>训练配置</h2><p>原始音视频输入 · 有限记忆 Transformer · 偏好排序</p></div><span class="step-badge">V1</span></div>
 <div class="form-grid"><div class="field"><label for="train-mode">训练方式</label><select id="train-mode"><option value="new">从头训练</option><option value="fine_tune">从已有权重微调</option><option value="resume">恢复完整训练状态</option></select></div><div class="field"><label for="train-parent">父检查点</label><select id="train-parent" disabled><option value="">从头训练无需父检查点</option></select></div></div><p id="train-parent-note" class="muted"></p><div id="preflight-results" hidden></div><div class="field"><label for="train-data">训练数据目录</label><div class="input-action"><input id="train-data" list="datasets" placeholder="例如 data/ami_pilot/prepared" required><button type="button" class="button ghost browse" data-target="train-data" data-mode="directory">浏览</button></div><small id="train-data-note">同一目录需同时包含按原始场次划分的 train 与 validation。</small></div>
 <div class="form-grid"><div class="field"><label for="preset">模型配置模板</label><select id="preset"></select></div><div class="field"><label for="device">计算设备</label><select id="device"></select></div></div>
 <div class="form-grid three"><div class="field"><label for="epochs">训练轮数</label><input id="epochs" type="number" min="1" max="10000" value="30" required></div><div class="field"><label for="batch">批次大小</label><input id="batch" type="number" min="1" max="64" value="2" required></div><div class="field"><label for="lr">学习率</label><input id="lr" type="number" step="any" min="0.0000001" max="0.1" value="0.001" required></div></div>
@@ -55,7 +97,7 @@
 <div class="card"><h2>离线闭环回放 · 只记录建议</h2><p class="muted">使用模拟PGM持续更新上下文，不向Camix或网络发出切播。KEEP标签只有在参考PGM上下文一致时才作条件比较。</p><div class="form-grid"><div class="field"><label for="replay-checkpoint">检查点</label><select id="replay-checkpoint"></select></div><div class="field"><label for="replay-data">独立回放数据</label><input id="replay-data" list="datasets" placeholder="data/ami_fresh_holdout/prepared"></div></div><div class="form-grid"><div class="field"><label for="replay-hold">实验保护：最短镜头（秒）</label><input id="replay-hold" type="number" min="0" value="2" step="any"></div><div class="field"><label for="replay-margin">实验保护：切换差值门槛（不是概率）</label><input id="replay-margin" type="number" min="0" value="0" step="any"></div></div><label class="checkline"><input id="replay-weak" type="checkbox">确认评估弱标签，不将模拟指标当专业导演验收</label><button id="replay-run" class="button primary">运行离线闭环回放</button><div id="replay-result"></div></div>
 </section>
 </div>
-<aside class="monitor"><div class="card task-card"><div class="card-heading"><h2>实验监控</h2><span class="live-label"><i></i> LIVE</span></div><label class="sr-only" for="job-picker">选择实验</label><select id="job-picker"><option value="">尚无网页任务</option></select><div class="task-state"><span id="job-status" class="pill">就绪</span><small id="job-elapsed">等待启动任务</small></div><h3 id="job-title">开始你的下一次实验</h3><p id="job-phase" class="muted">训练在独立进程中运行；关闭网页不会中断任务，请用终端 Ctrl+C 正常停止服务。</p><progress id="job-progress" max="100" value="0" aria-label="训练进度"></progress><div class="metric-row"><div><small>训练损失</small><strong id="train-loss">—</strong></div><div><small>验证损失</small><strong id="val-loss">—</strong></div><div><small>偏好准确率</small><strong id="accuracy">—</strong></div></div><p id="resource-summary" class="muted">资源指标将在训练时显示</p><div class="chart-heading">LOSS / EPOCH <span><i class="legend train"></i>训练 <i class="legend val"></i>验证</span></div><svg id="loss-chart" viewBox="0 0 360 150" role="img" aria-label="训练与验证损失曲线"><path d="M25 15V125H350 M25 70H350 M25 15H350" class="grid-line"/><text x="110" y="78" class="chart-empty">完成首轮后显示曲线</text></svg><div class="output-line"><small>输出目录</small><code id="job-output">—</code></div><button class="button danger" id="stop-job" disabled>停止当前任务</button><a id="job-checkpoint" class="download-link" href="#" hidden>下载当前最佳权重 ↗</a></div>
+<aside class="monitor"><div class="card task-card"><div class="card-heading"><h2>任务详情</h2></div><label class="sr-only" for="job-picker">选择实验</label><select id="job-picker"><option value="">尚无网页任务</option></select><div class="task-state"><span id="job-status" class="pill">就绪</span><small id="job-elapsed">等待启动任务</small></div><h3 id="job-title">暂无任务</h3><p id="job-phase" class="muted">训练在独立进程中运行；关闭网页不会中断任务，请用终端 Ctrl+C 正常停止服务。</p><progress id="job-progress" max="100" value="0" aria-label="训练进度"></progress><div id="loss-metrics" hidden><div class="metric-row"><div><small>训练损失</small><strong id="train-loss">—</strong></div><div><small>验证损失</small><strong id="val-loss">—</strong></div><div><small>偏好准确率</small><strong id="accuracy">—</strong></div></div><p id="resource-summary" class="muted">资源指标将在训练时显示</p><div class="chart-heading">每轮损失 <span><i class="legend train"></i>训练 <i class="legend val"></i>验证</span></div><svg id="loss-chart" viewBox="0 0 360 150" role="img" aria-label="训练与验证损失曲线"><path d="M25 15V125H350 M25 70H350 M25 15H350" class="grid-line"/><text x="110" y="78" class="chart-empty">完成首轮后显示曲线</text></svg></div><div class="output-line"><small>输出目录</small><code id="job-output">—</code></div><button class="button danger" id="stop-job" disabled>停止当前任务</button><a id="job-checkpoint" class="download-link" href="#" hidden>下载当前最佳权重 ↗</a></div>
 <div class="card log-card"><div class="card-heading"><h2>运行日志</h2><label class="auto-scroll"><input id="auto-scroll" type="checkbox" checked>跟随</label></div><pre id="logs" tabindex="0">等待任务启动…</pre></div><div class="research-note"><strong>分数不是节目质量承诺</strong><p>排序值不是置信度。当前权重未经生产验收；记忆、画面与音频是否有效，应通过消融和真实导演评审证明。</p></div></aside>
 </div><footer><span id="workspace-path">工作区：—</span><span>本地计算 · 不控制真实节目</span></footer></div></main>
 <datalist id="datasets"></datalist><div id="toast" role="status" hidden></div>

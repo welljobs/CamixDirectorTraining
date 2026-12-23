@@ -86,6 +86,18 @@ def test_local_api_auth_origin_host_and_static_assets(manager):
     try:
         response=urllib.request.urlopen(url+'/');assert 'Camix'.encode() in response.read()
         assert "frame-ancestors 'none'" in response.headers['Content-Security-Policy']
+        for page in ('/', '/v2', '/v2-model', '/v2-monitor'):
+            with urllib.request.urlopen(url+page) as response:
+                html=response.read().decode()
+            assert 'href="/workspace.css"' in html
+            assert html.index('src="/workspace.js"') == html.index('src="', html.index('<script'))
+            assert 'id="main"' in html
+            if page == '/':
+                assert html.index('src="/app.js"') < html.index('src="/overview.js"')
+        for asset, mime in (('workspace.css','text/css'),('workspace.js','text/javascript'),('overview.js','text/javascript')):
+            with urllib.request.urlopen(url+'/'+asset) as response:
+                assert response.headers.get_content_type() == mime
+                assert response.read().strip()
         with pytest.raises(urllib.error.HTTPError) as error:urllib.request.urlopen(url+'/api/state')
         assert error.value.code==403
         request=urllib.request.Request(url+'/api/state',headers={'X-Camix-Token':'local-secret'})
